@@ -38,32 +38,45 @@ impl DebriefCommand {
             "debrief {version}\n\n{body}",
             version = DebriefVersion::CURRENT,
             body = concat!(
-                "Install / repair (release build, then):\n",
-                "  debrief install [--codex] [--claude] [--grok] [--gemini] [--repair]   (Gemini CLI is opt-in)\n",
-                "  debrief uninstall [--codex] [--claude] [--grok] [--gemini]\n\n",
-                "Service:\n",
-                "  debrief daemon\n",
-                "  debrief start\n",
-                "  debrief stop\n",
-                "  debrief restart   (re-launch the daemon; replay history is cleared)\n",
-                "  debrief status [--line]   (--line: one line for a status bar)\n",
-                "  debrief doctor\n\n",
-                "Controls (written to config.json; applied on the next utterance):\n",
-                "  debrief mute [on|off|toggle]\n",
-                "  debrief session off|on|list|clear   (silence only one chat: the next prompt in any agent session applies it within 5 minutes; inside Claude Code run `! debrief session off`)\n",
+                "로컬 음성 브리핑을 관리합니다.\n\n",
+                "사용법\n",
+                "  debrief <명령> [옵션]\n",
+                "  debrief help                       이 도움말 보기\n\n",
+                "서비스\n",
+                "  debrief status [--line]            상태 확인 (한 줄: --line)\n",
+                "  debrief doctor                     설치와 연결 진단\n",
+                "  debrief start                      서비스 시작\n",
+                "  debrief stop                       서비스 중지\n",
+                "  debrief restart                    재시작 (재생 기록 초기화)\n",
+                "  debrief daemon                     데몬 직접 실행\n\n",
+                "음성 설정\n",
+                "  debrief mute [on|off|toggle]       전체 음소거\n",
+                "  debrief session off|on|list|clear  세션별 음소거 관리\n",
+                "    off/on은 5분 안에 다음 프롬프트를 보낸 세션에 적용됩니다.\n",
+                "    Claude Code에서는 ! debrief session off를 사용하세요.\n",
                 "  debrief mode [normal|focus|quiet|verbose|night]\n",
-                "  debrief companion [on|off|toggle]\n",
-                "  debrief dnd [on|off|toggle]   (follow macOS Do Not Disturb: at least quiet while it is on)\n",
-                "  debrief mic [on|off|toggle]   (at least quiet while another app uses the microphone; never records)\n",
-                "  debrief english [on|off|toggle]   (English listening mode: speak English only)\n",
-                "  debrief english speed <0.7-2.0>   (English listening speed, default 0.9)\n",
-                "  debrief skip [--all]   (stop the current utterance; --all also clears the queue)\n",
-                "  debrief replay [n]     (replay the last n utterances, 1-10, default 1)\n",
-                "  debrief allow [id] / debrief deny [id]   (answer a relayed Claude Code permission prompt; permissionRelay)\n\n",
-                "Agents:\n",
-                "  debrief mcp\n",
+                "    발화 모드 확인 또는 변경\n",
+                "  debrief companion [on|off|toggle]  도우미 음성\n",
+                "  debrief dnd [on|off|toggle]        방해금지 모드 연동\n",
+                "  debrief mic [on|off|toggle]        마이크 사용 시 조용히 (녹음 없음)\n",
+                "  debrief english [on|off|toggle]    영어 듣기 모드\n",
+                "  debrief english speed <0.7-2.0>    영어 속도 (기본 0.9)\n",
+                "    on/off/toggle을 생략하면 상태가 전환됩니다.\n",
+                "    방해금지 또는 마이크 연동 시 최소 quiet 모드가 적용됩니다.\n",
+                "    설정은 다음 발화부터 적용됩니다.\n\n",
+                "재생\n",
+                "  debrief skip [--all]               발화 중지 (--all: 대기열 포함)\n",
+                "  debrief replay [n]                 최근 발화 재생 (1-10, 기본 1)\n\n",
+                "설치\n",
+                "  debrief install [--codex] [--claude] [--grok] [--gemini] [--repair]\n",
+                "  debrief uninstall [--codex] [--claude] [--grok] [--gemini]\n",
+                "    Gemini CLI는 --gemini로 선택 설치합니다.\n\n",
+                "에이전트 연동\n",
+                "  debrief allow [id]                 Claude 권한 중계 승인\n",
+                "  debrief deny [id]                  Claude 권한 중계 거부\n",
+                "  debrief mcp                        MCP 서버 실행\n",
                 "  debrief hook --source <codex|claude|grok|gemini>\n",
-                "  debrief help",
+                "    호스트 훅 실행",
             )
         )
     }
@@ -239,7 +252,7 @@ impl DebriefCommand {
     }
 }
 
-/// CLI가 출력하는 한국어 문장들. 도움말 텍스트는 영어로 유지한다.
+/// CLI가 출력하는 한국어 문장들.
 pub struct CliMessages;
 
 impl CliMessages {
@@ -377,6 +390,19 @@ mod tests {
         assert!(parse(&["english", "speed"]).is_err());
         assert_eq!(parse(&["hook", "--source", "claude"]), Ok(DebriefCommand::Hook { source: "claude".to_string() }));
         assert_eq!(parse(&["hook", "--source", "gemini"]), Ok(DebriefCommand::Hook { source: "gemini".to_string() }));
+    }
+
+    #[test]
+    fn help_groups_commands_and_keeps_lines_readable_in_a_terminal() {
+        let text = DebriefCommand::usage_text();
+        for heading in ["사용법", "서비스", "음성 설정", "재생", "설치", "에이전트 연동"] {
+            assert!(text.lines().any(|line| line == heading), "{heading}");
+        }
+        for command in ["debrief status [--line]", "debrief session off|on|list|clear", "debrief replay [n]", "debrief hook --source"] {
+            assert!(text.contains(command), "{command}");
+        }
+        assert!(!text.contains('\u{1b}'));
+        assert!(text.lines().all(|line| line.chars().count() <= 78));
     }
 
     #[test]

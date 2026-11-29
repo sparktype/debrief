@@ -234,14 +234,18 @@ impl<'a> Diagnostics<'a> {
             ("긴 턴 완료 알림", long_turn),
             ("브리핑 리마인더", on_off(configuration.briefing_reminder).to_string()),
         ];
-        let bullets = |items: &[(&str, String)]| {
-            items.iter().map(|(label, value)| format!("  • {label}: {value}")).collect::<Vec<_>>().join("\n")
+        // 항목 이름은 한글과 ASCII만 사용한다. 한글은 터미널에서 두 칸을 차지한다.
+        let width = |label: &str| label.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum::<usize>();
+        let rows = |items: &[(&str, String)]| {
+            let widest = items.iter().map(|(label, _)| width(label)).max().unwrap_or(0);
+            items.iter().map(|(label, value)| format!("  {label}{}  {value}", " ".repeat(widest - width(label))))
+                .collect::<Vec<_>>().join("\n")
         };
         format!(
             "debrief {}\n\n서비스\n{}\n\n설정\n{}",
             crate::debrief_version::DebriefVersion::CURRENT,
-            bullets(&service),
-            bullets(&settings)
+            rows(&service),
+            rows(&settings)
         )
     }
 
@@ -761,7 +765,7 @@ mod tests {
         let finding = diagnostics.doctor().into_iter().find(|f| f.code == "socket.unreachable").unwrap();
         assert!(!finding.ok);
         assert_eq!(finding.recovery, Some("debrief restart".to_string()));
-        assert!(diagnostics.status_text().contains("  • 소켓: 응답 없음"));
+        assert!(diagnostics.status_text().lines().any(|line| line.split_whitespace().collect::<Vec<_>>().join(" ") == "소켓 응답 없음"));
         fs::remove_dir_all(&home).ok();
     }
 
@@ -858,26 +862,28 @@ mod tests {
 
         let text = Diagnostics::with_process_check(&home, |_| false).status_text();
         assert!(text.starts_with(&format!("debrief {}\n", crate::debrief_version::DebriefVersion::CURRENT)));
+        assert!(text.lines().any(|line| line == "  프로세스      없음"), "서비스 항목은 읽기 쉽게 정렬한다: {text}");
         assert!(text.contains("\n서비스\n"));
         assert!(text.contains("\n설정\n"));
         for line in [
-            "  • 프로세스: 없음",
-            "  • 소켓: 없음",
-            "  • LaunchAgent: 설치됨",
-            "  • 음소거: 켜짐",
-            "  • 모드: night",
-            "  • 도우미 음성: 꺼짐",
-            "  • 효과음: 꺼짐",
-            "  • 방해금지 연동: 꺼짐",
-            "  • 마이크 연동: 켜짐",
-            "  • 세션 레이블: 켜짐",
-            "  • 팀 알림: 꺼짐",
-            "  • 긴 턴 완료 알림: 60초",
-            "  • 브리핑 리마인더: 꺼짐",
+            "프로세스 없음",
+            "소켓 없음",
+            "LaunchAgent 설치됨",
+            "음소거 켜짐",
+            "모드 night",
+            "도우미 음성 꺼짐",
+            "효과음 꺼짐",
+            "방해금지 연동 꺼짐",
+            "마이크 연동 켜짐",
+            "세션 레이블 켜짐",
+            "팀 알림 꺼짐",
+            "긴 턴 완료 알림 60초",
+            "브리핑 리마인더 꺼짐",
         ] {
-            assert!(text.lines().any(|l| l == line), "{line}\n{text}");
+            assert!(text.lines().any(|l| l.split_whitespace().collect::<Vec<_>>().join(" ") == line), "{line}\n{text}");
         }
-        assert!(text.contains(&format!("  • 모델: {} (사용할 수 없음)", ModelManifest::supertonic3().revision)));
+        assert!(text.lines().any(|line| line.split_whitespace().collect::<Vec<_>>().join(" ") ==
+            format!("모델 {} (사용할 수 없음)", ModelManifest::supertonic3().revision)));
         assert!(!text.to_lowercase().contains("menu"));
 
         fs::remove_dir_all(&home).ok();
