@@ -224,6 +224,7 @@ No file lists, checklists, or HTML/JSON speech in the body. User controls: debri
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         };
         Self::context(&event, HostSource::Claude, None)
     }
@@ -384,6 +385,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         };
         let text = VoiceCatalog::context(&event, HostSource::Claude, None);
         assert!(text.contains("mcp__debrief__speak"));
@@ -402,6 +404,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         };
         let text = VoiceCatalog::context(&event, HostSource::Claude, None);
         assert!(text.contains("subagent"));
@@ -422,6 +425,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         };
         let text = VoiceCatalog::context(&event, HostSource::Claude, None);
         assert!(text.chars().count() < 260, "프롬프트마다 들어가므로 짧게: {}", text.chars().count());
@@ -443,6 +447,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         };
         let text = VoiceCatalog::context(&event, HostSource::Claude, None);
         assert!(text.contains("what changed"));
@@ -467,6 +472,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         };
         let text = VoiceCatalog::context(&event, HostSource::Claude, None);
         assert!(text.contains("concerned when blocked or failing"));
@@ -485,6 +491,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         }
     }
 

@@ -52,6 +52,7 @@ impl HookAdapter {
             stop_hook_active: ["stop_hook_active", "stopHookActive"]
                 .iter()
                 .any(|key| payload.get(*key).and_then(Value::as_bool) == Some(true)),
+            permission_mode: string_in(payload, &["permission_mode", "permissionMode"]),
         })
     }
 
@@ -149,6 +150,7 @@ mod tests {
                 cwd: None,
                 subtype: None,
                 stop_hook_active: false,
+                permission_mode: None,
             };
             let data = HookAdapter::context_output("context", &event, HostSource::Claude);
             let text = String::from_utf8(data).unwrap();
@@ -219,6 +221,14 @@ mod tests {
         let output: serde_json::Value = serde_json::from_slice(&HookAdapter::context_output("c", &event, HostSource::Gemini)).unwrap();
         assert_eq!(output["hookSpecificOutput"]["hookEventName"], "BeforeAgent");
         assert_eq!(output["hookSpecificOutput"]["additionalContext"], "c");
+    }
+
+    #[test]
+    fn permission_mode_is_decoded() {
+        let auto = HookAdapter::decode(br#"{"hook_event_name":"PermissionRequest","session_id":"s","permission_mode":"auto"}"#, HostSource::Claude).unwrap();
+        assert_eq!(auto.permission_mode.as_deref(), Some("auto"));
+        let plain = HookAdapter::decode(br#"{"hook_event_name":"PermissionRequest","session_id":"s"}"#, HostSource::Claude).unwrap();
+        assert_eq!(plain.permission_mode, None);
     }
 
     #[test]

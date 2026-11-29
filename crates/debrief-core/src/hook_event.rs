@@ -130,4 +130,6 @@ pub struct HookEvent {
     pub subtype: Option<String>,
     /// Stop 훅이 이미 한 번 턴을 이어 가게 한 뒤의 Stop인지(호스트의 무한 반복 방지 신호).
     pub stop_hook_active: bool,
+    /// 호스트의 권한 모드(`permission_mode`). 자동 승인 모드에서 거짓 권한 알림을 거른다.
+    pub permission_mode: Option<String>,
 }

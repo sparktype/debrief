@@ -204,6 +204,19 @@ impl<'a> HookEngine<'a> {
     /// 세션 상태를 갱신하고, 이 이벤트가 알림을 내야 하면 요청을 만든다.
     /// 두 번째 값이 참이면 알림 대신 Stop을 되돌려 브리핑을 요청한다(이때 턴은 닫지 않는다).
     fn notice_for(&self, event: &HookEvent, now: u64) -> (Option<SpeechRequest>, bool) {
+        // 자동 승인 모드에서는 분류기 판정 전에 PermissionRequest가 돌아 실제 대화상자가 아니다.
+        // 그 모드에서 사용자에게 정말 뜬 대화상자는 Notification `permission_prompt`로 알 수 있다.
+        let auto_approving = matches!(event.permission_mode.as_deref(), Some("auto" | "bypassPermissions" | "dontAsk"));
+        let prompt_shown = auto_approving
+            && event.name == HookEventName::Notification
+            && event.subtype.as_deref() == Some("permission_prompt");
+        let shown;
+        let event = if prompt_shown {
+            shown = HookEvent { name: HookEventName::PermissionRequest, ..event.clone() };
+            &shown
+        } else {
+            event
+        };
         let remindable = self.reminder_applies(event);
         let background_completed =
             event.name == HookEventName::Notification && event.subtype.as_deref() == Some("agent_completed");
@@ -215,8 +228,8 @@ impl<'a> HookEngine<'a> {
             HookEventName::TeammateIdle | HookEventName::TaskCompleted => self.configuration.team_notices,
             // 수동 `/compact`는 사용자가 직접 한 것이라 알리지 않는다.
             HookEventName::PreCompact | HookEventName::PostCompact => event.subtype.as_deref() == Some("auto"),
-            HookEventName::PermissionRequest
-            | HookEventName::Stop
+            HookEventName::PermissionRequest => prompt_shown || !auto_approving,
+            HookEventName::Stop
             | HookEventName::StopFailure
             | HookEventName::Elicitation
             | HookEventName::PermissionDenied => true,
@@ -351,6 +364,7 @@ mod tests {
             cwd: None,
             subtype: None,
             stop_hook_active: false,
+            permission_mode: None,
         }
     }
 
@@ -753,6 +767,41 @@ mod tests {
         engine.handle_at(&with_subtype(HookEventName::StopFailure, "server_error"), HostSource::Claude, 400);
         let stop = engine.handle_at(&event_in(HookEventName::Stop, "s", "/w/p"), HostSource::Claude, 500);
         assert!(stop.notice.is_none(), "실패로 끝난 턴을 완료 알림이 다시 말하지 않는다");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn auto_approving_modes_skip_the_permission_request_notice() {
+        let dir = state_dir("permission-auto");
+        let state = SessionStateStore::new(dir.join("state.json"));
+        let engine = engine_with(&state, DebriefConfiguration::default());
+        let request = |mode: Option<&str>| HookEvent {
+            permission_mode: mode.map(str::to_string),
+            ..event_in(HookEventName::PermissionRequest, "s", "/w/p")
+        };
+        // 자동 모드는 분류기가 판정하기 전에 PermissionRequest 훅을 돌리므로 실제 대화상자가 아니다.
+        for mode in ["auto", "bypassPermissions", "dontAsk"] {
+            assert!(engine.handle_at(&request(Some(mode)), HostSource::Claude, 100).notice.is_none(), "{mode}");
+        }
+        for mode in [None, Some("default"), Some("acceptEdits"), Some("plan")] {
+            assert!(engine.handle_at(&request(mode), HostSource::Claude, 100).notice.is_some(), "{mode:?}");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn auto_mode_permission_prompt_notification_is_the_permission_notice() {
+        let dir = state_dir("permission-prompt-auto");
+        let state = SessionStateStore::new(dir.join("state.json"));
+        let engine = engine_with(&state, DebriefConfiguration::default());
+        let prompt = |mode: Option<&str>| HookEvent {
+            permission_mode: mode.map(str::to_string),
+            ..with_subtype(HookEventName::Notification, "permission_prompt")
+        };
+        let notice = engine.handle_at(&prompt(Some("auto")), HostSource::Claude, 100).notice.expect("자동 모드의 실제 대화상자");
+        assert_eq!(notice.envelope.text, "권한 승인을 기다리고 있습니다.");
+        assert_eq!(notice.cue, Some(crate::earcon::Earcon::Attention));
+        assert!(engine.handle_at(&prompt(Some("default")), HostSource::Claude, 2000).notice.is_none(), "기본 모드는 PermissionRequest가 맡는다");
         std::fs::remove_dir_all(&dir).ok();
     }
 
