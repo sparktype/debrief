@@ -276,8 +276,14 @@ impl<'a, M: RuntimeModelInstalling> RuntimeInstaller<'a, M> {
 
     fn record_runtime_ownership(&self, paths: &DebriefPaths) -> Result<(), RuntimeInstallerError> {
         let mut manifest = InstallManifest::load(&paths.install_manifest_url).map_err(|error| RuntimeInstallerError::Io(format!("manifest: {error:?}")))?;
-        if !self.is_copied_executable(paths) {
-            // Homebrew로 옮겨 왔으면 이전 install이 복사한 본은 더 가리키는 곳이 없다. 기록과 같을 때만 지운다.
+        // Homebrew로 옮겨 왔으면 이전 install이 복사한 본은 기록과 같을 때만 지운다. 사용자가 고쳐 둔
+        // 호스트 MCP 등록이 아직 옛 경로를 가리키면 그 호스트가 깨지므로 남긴다.
+        let host_still_uses_old_path = || {
+            crate::host_mcp_status::HostMcpProbe::statuses_with_codex_paths(&self.home, &self.executable_url, &self.codex_paths)
+                .iter()
+                .any(|status| status.state == crate::host_mcp_status::HostMcpState::StalePath)
+        };
+        if !self.is_copied_executable(paths) && !host_still_uses_old_path() {
             let local = &paths.local_executable_url;
             let owned = manifest.runtime_files.iter().find(|f| Path::new(&f.path) == local.as_path());
             if let (Some(owned), Ok(data)) = (owned, fs::read(local)) {
@@ -499,6 +505,45 @@ mod tests {
 
         installer.uninstall(&HashSet::new()).unwrap();
         assert_eq!(fs::read(&brew_link).unwrap(), b"brew-binary", "uninstall은 brew 링크를 지우지 않는다");
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn homebrew_install_keeps_the_old_copy_while_a_host_still_points_at_it() {
+        let home = temporary_home();
+        let paths = DebriefPaths::for_home(&home);
+        let brew_link = home.join("homebrew/bin/debrief");
+        fs::create_dir_all(brew_link.parent().unwrap()).unwrap();
+        fs::write(&brew_link, "brew-binary").unwrap();
+        fs::create_dir_all(paths.local_executable_url.parent().unwrap()).unwrap();
+        fs::write(&paths.local_executable_url, "old-copy").unwrap();
+        InstallManifest {
+            hooks: Vec::new(),
+            files: Vec::new(),
+            runtime_files: vec![OwnedRuntimeFile {
+                path: paths.local_executable_url.to_string_lossy().to_string(),
+                sha256: InstallerDigest::data(b"old-copy"),
+            }],
+        }
+        .save(&paths.install_manifest_url)
+        .unwrap();
+        // 사용자가 고쳐 설치기가 건드리지 않는 Codex 등록이 아직 옛 복사본을 가리킨다.
+        let codex_config = home.join(".codex/config.toml");
+        fs::create_dir_all(codex_config.parent().unwrap()).unwrap();
+        fs::write(&codex_config, format!("[mcp_servers.debrief]\ncommand = \"{}\"\nargs = [\"mcp\", \"--custom\"]\n", paths.local_executable_url.display())).unwrap();
+        let events = EventLog::new();
+        let model = FakeRuntimeModelInstaller { events: &events, directory: home.join("model"), installed_executable: None };
+        let launchctl = FakeLaunchctlRunner { events: &events, executable_to_observe: None, fail_bootstrap: false };
+
+        RuntimeInstaller::new(home.clone(), brew_link.clone(), model, &launchctl, 501)
+            .with_executable_url(brew_link.clone())
+            .install(&HashSet::new(), true)
+            .unwrap();
+
+        assert_eq!(fs::read(&paths.local_executable_url).unwrap(), b"old-copy");
+        let manifest = InstallManifest::load(&paths.install_manifest_url).unwrap();
+        assert!(manifest.runtime_files.iter().any(|f| Path::new(&f.path) == paths.local_executable_url), "다음 install이 정리할 수 있게 기록을 남긴다");
 
         fs::remove_dir_all(&home).ok();
     }

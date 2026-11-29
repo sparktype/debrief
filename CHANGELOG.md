@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### 수정
+- Codex가 `config.toml`을 다시 쓰며 마커를 지우고 키 순서·숫자 표기(`15` → `15.0`)를 바꾸면 `install --repair`가 debrief MCP 경로를 고치지 못하던 문제. 0.8.4에서 이 경우 Codex MCP가 지워진 `~/.local/bin/debrief`를 가리켜 시작되지 않았습니다.
+- Homebrew로 옮길 때 호스트 MCP 등록이 아직 옛 경로를 가리키면 이전 `~/.local/bin/debrief` 복사본을 지우지 않습니다.
+
 ## [0.8.4] - 2026-11-29
 
 `brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`를 한 번 실행합니다(설정·모델 이동과 훅·MCP·LaunchAgent 경로 변경). Codex는 `/hooks`에서 다시 신뢰합니다.
