@@ -5,6 +5,17 @@
 
 ## [Unreleased]
 
+## [0.8.3] - 2026-11-29
+
+`brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`로 적용합니다.
+
+### 변경
+- `debrief help`를 한국어로 바꾸고 명령을 서비스·음성 설정·재생·설치·에이전트 연동으로 묶었습니다.
+- `debrief status` 항목을 글머리표 대신 열을 맞춘 표 형태로 보여 줍니다.
+
+### 수정
+- Codex의 PermissionRequest 훅은 자동 심사나 다른 훅의 결정보다 먼저 실행되므로 실제 사용자 승인을 기다리지 않아도 권한 대기 안내를 내던 문제. 해당 이벤트만으로는 실제 대화상자를 확인할 수 없어 Codex 권한 요청 음성 알림을 끕니다.
+
 ## [0.8.2] - 2026-11-29
 
 `brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`로 적용합니다.

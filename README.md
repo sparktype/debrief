@@ -14,7 +14,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 
 - 헤드리스 데몬과 CLI (`status`, `doctor`, `mute`, `session`, `mode`, `companion`, `dnd`, `mic`, `skip`, `replay`, `start`, `stop`)
 - MCP `speak`, `install`
-- Claude / Codex 훅 (SessionStart, UserPromptSubmit, SubagentStart 컨텍스트 + PermissionRequest, Stop 고정 문구 알림 + SessionEnd 정리. Claude에는 StopFailure, Notification, Elicitation, PermissionDenied, TeammateIdle, TaskCompleted 알림 추가)과 세 호스트용 스킬
+- Claude / Codex 훅 (SessionStart, UserPromptSubmit, SubagentStart 컨텍스트 + Stop 고정 문구 알림 + SessionEnd 정리. PermissionRequest 알림은 Claude만 냅니다. Codex는 자동 심사 전에 이 훅이 돌아 실제 승인 대기를 알 수 없으므로 말하지 않습니다. Claude에는 StopFailure, Notification, Elicitation, PermissionDenied, TeammateIdle, TaskCompleted 알림 추가)과 세 호스트용 스킬
 
 범위 밖:
 
@@ -27,7 +27,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 - Codex, Claude Code, Grok 중 하나 이상
 - 소스 설치에는 Rust 툴체인(`rustup`)
 
-버전은 `0.8.2`입니다. 설치는 Homebrew 포뮬러 `sparktype/tap/debrief`입니다.
+버전은 `0.8.3`입니다. 설치는 Homebrew 포뮬러 `sparktype/tap/debrief`입니다.
 
 ## 설치
 
@@ -77,7 +77,7 @@ Codex만 사용하면 `debrief install --codex --repair`를 실행합니다. 별
 
 ## 명령
 
-인자 없이 실행하면 사용법이 표준 출력으로 나오고 종료 코드는 0입니다. 알 수 없는 명령은 표준 에러와 종료 코드 64입니다.
+인자 없이 실행하면 한국어 사용법(서비스·음성 설정·재생·설치·에이전트 연동 묶음)이 표준 출력으로 나오고 종료 코드는 0입니다. 알 수 없는 명령은 표준 에러와 종료 코드 64입니다.
 
 ```sh
 debrief help
@@ -93,38 +93,40 @@ debrief deny [id]
 debrief start
 debrief stop
 debrief restart
-debrief uninstall [--codex] [--claude] [--grok]
+debrief uninstall [--codex] [--claude] [--grok] [--gemini]
 ```
 
 `debrief status`는 데몬이 내려가 있어도 종료 코드 0입니다.
 
 ```text
-debrief 0.8.2
+debrief 0.8.3
 
 서비스
-  • 프로세스: 실행 중
-  • 소켓: 있음
-  • LaunchAgent: 설치됨
-  • 모델: <revision>
+  프로세스      실행 중
+  소켓          있음
+  LaunchAgent   설치됨
+  모델          <revision>
+  첫 소리 지연  p50 1.2초 · p95 3.4초 (최근 37건)
 
 설정
-  • 음소거: 꺼짐
-  • 모드: normal
-  • 도우미 음성: 켜짐
-  • 효과음: 켜짐
-  • 방해금지 연동: 꺼짐
-  • 마이크 연동: 꺼짐
-  • 세션 레이블: 켜짐
-  • 팀 알림: 꺼짐
-  • 긴 턴 완료 알림: 60초
-  • 브리핑 리마인더: 꺼짐
+  음소거           꺼짐
+  모드             normal
+  도우미 음성      켜짐
+  효과음           켜짐
+  방해금지 연동    꺼짐
+  마이크 연동      꺼짐
+  영어 듣기        꺼짐
+  세션 레이블      켜짐
+  팀 알림          꺼짐
+  긴 턴 완료 알림  60초
+  브리핑 리마인더  꺼짐
 ```
 
-서비스 묶음의 `소켓`은 연결이 되면 `있음`, 파일만 남고 연결되지 않으면 `응답 없음`입니다. `첫 소리 지연: p50 1.2초 · p95 3.4초 (최근 37건)`은 발화를 받은 때부터 첫 문장이 들리기까지의 시간이며(효과음 포함), `~/Library/Caches/debrief/latency.jsonl`에 발화마다 한 줄씩 남습니다.
+항목 이름과 값은 열을 맞춰 정렬합니다. 서비스 묶음의 `소켓`은 연결이 되면 `있음`, 파일만 남고 연결되지 않으면 `응답 없음`입니다. `첫 소리 지연`은 발화를 받은 때부터 첫 문장이 들리기까지의 시간이며(효과음 포함), `~/Library/Caches/debrief/latency.jsonl`에 발화마다 한 줄씩 남습니다.
 
 `debrief status --line`은 상태 표시줄용 한 줄입니다. `debrief 꺼짐`(데몬 소켓 응답 없음), `debrief 음소거`, `debrief normal`, `debrief quiet · 도우미 꺼짐`처럼 지금 가장 중요한 상태 하나를 보여 줍니다. Claude Code `statusLine`이나 claude-hud, Grok Build 상태 표시줄에 넣어 씁니다.
 
-모델을 쓸 수 없으면 `revision (사용할 수 없음)`입니다. 방해금지·마이크 연동으로 모드가 올라가 있으면 `모드: normal (지금 quiet입니다. 다른 앱이 마이크를 사용 중입니다.)`처럼 저장된 모드와 이유가 함께 붙습니다. 방해금지뿐이면 `방해금지가 켜져 있습니다.`, 둘 다면 `다른 앱이 마이크를 사용 중이고 방해금지가 켜져 있습니다.`입니다. night은 올리지 않습니다.
+모델을 쓸 수 없으면 `revision (사용할 수 없음)`입니다. 방해금지·마이크 연동으로 모드가 올라가 있으면 `모드  normal (지금 quiet입니다. 다른 앱이 마이크를 사용 중입니다.)`처럼 저장된 모드와 이유가 함께 붙습니다. 방해금지뿐이면 `방해금지가 켜져 있습니다.`, 둘 다면 `다른 앱이 마이크를 사용 중이고 방해금지가 켜져 있습니다.`입니다. night은 올리지 않습니다.
 
 | 명령 | 동작 |
 | --- | --- |
@@ -224,7 +226,7 @@ debrief status
 | Claude Code | `~/.claude/settings.json` | 시작 훅 |
 | Claude Code | `~/.claude/skills/debrief-install` `debrief-speak` | 스킬 |
 | Codex | `~/.codex/config.toml` | MCP 서버 `debrief` |
-| Codex | `~/.codex/hooks.json` | 시작 훅 + PermissionRequest·Stop·SessionEnd·PreCompact·PostCompact·Interrupt. 해시가 없을 때만 `/hooks`에서 신뢰 |
+| Codex | `~/.codex/hooks.json` | 시작 훅 + PermissionRequest(말하지 않음)·Stop·SessionEnd·PreCompact·PostCompact·Interrupt. 해시가 없을 때만 `/hooks`에서 신뢰 |
 | Codex | `~/.agents/skills/` | 같은 세 스킬 |
 | Grok | `~/.grok/config.toml` | `[mcp_servers.debrief]`. `/mcps` |
 | Grok | `~/.grok/hooks/debrief.json` | SessionStart·UserPromptSubmit·Stop·StopFailure·Notification·PermissionDenied·PreCompact·PostCompact·StopCancelled·SessionEnd. 브리핑 문단은 넣지 않습니다. 집 밖은 `/hooks-trust` |
