@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+## [0.8.4] - 2026-11-29
+
+`brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`를 한 번 실행합니다(설정·모델 이동과 훅·MCP·LaunchAgent 경로 변경). Codex는 `/hooks`에서 다시 신뢰합니다.
+
 ### 변경
 - Homebrew 설치는 실행 파일을 `~/.local/bin`에 복사하지 않고 LaunchAgent·MCP·훅이 `/opt/homebrew/bin/debrief`를 가리킵니다. `brew upgrade` 뒤에는 `debrief restart`만 하면 됩니다. 소스 빌드는 지금처럼 `~/.local/bin/debrief`로 복사합니다.
 - 설정 `config.json`과 모델을 `~/.debrief/`로 옮겼습니다. `debrief install --repair`가 이전 위치(`~/Library/Application Support/debrief/`)에서 옮기고, 이전 `~/.local/bin/debrief` 복사본은 설치 기록과 같을 때만 지웁니다. Codex 훅 명령이 바뀌므로 `/hooks`에서 한 번 다시 신뢰합니다.
