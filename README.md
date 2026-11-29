@@ -8,7 +8,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 
 ## 하는 일
 
-호스트가 `~/.local/bin/debrief mcp`를 짧게 띄웁니다. `speak`는 문장을 검사한 뒤 Unix 소켓으로 넘기고, 상주 프로세스 `debrief daemon`이 Supertonic 3으로 합성해 현재 GUI 세션에서 재생합니다. Claude와 Codex는 시작 훅으로 말하기 규약을 받고, Grok은 스킬과 MCP 도구 설명이 그 규약입니다.
+호스트가 `/opt/homebrew/bin/debrief mcp`(소스 빌드는 `~/.local/bin/debrief mcp`)를 짧게 띄웁니다. `speak`는 문장을 검사한 뒤 Unix 소켓으로 넘기고, 상주 프로세스 `debrief daemon`이 Supertonic 3으로 합성해 현재 GUI 세션에서 재생합니다. Claude와 Codex는 시작 훅으로 말하기 규약을 받고, Grok은 스킬과 MCP 도구 설명이 그 규약입니다.
 
 포함되는 것:
 
@@ -36,6 +36,16 @@ brew install sparktype/tap/debrief
 debrief install
 ```
 
+Homebrew 설치는 실행 파일을 복사하지 않고 LaunchAgent·MCP·훅이 `/opt/homebrew/bin/debrief`를 가리킵니다. 버전이 들어간 Cellar 경로는 `brew cleanup`에 지워지므로 쓰지 않습니다. 업그레이드는 다음과 같습니다.
+
+```sh
+brew upgrade sparktype/tap/debrief
+debrief restart          # 떠 있는 데몬을 새 바이너리로 바꿉니다
+debrief install --repair # 스킬·훅이 바뀐 릴리스만(CHANGELOG 안내)
+```
+
+0.8.3 이하에서 올라오면 `debrief install --repair`를 한 번 실행합니다. 이전 `~/.local/bin/debrief` 복사본(설치 기록과 같을 때만)을 지우고, 훅·MCP·LaunchAgent 경로를 바꾸고, 설정과 모델을 `~/.debrief`로 옮깁니다. Codex 훅 명령이 바뀌므로 `/hooks`에서 한 번 다시 신뢰합니다.
+
 소스에서 빌드할 때는 Rust 툴체인이 필요합니다.
 
 ```sh
@@ -45,7 +55,7 @@ cargo build --release
 env -u HF_HUB_OFFLINE ./target/release/debrief install
 ```
 
-셸에서 `debrief`를 찾으려면 `~/.local/bin`이 `PATH`에 있어야 합니다. LaunchAgent는 절대 경로로 데몬을 띄우므로, 경로가 없어도 재생 자체는 됩니다.
+소스 빌드는 실행 파일을 `~/.local/bin/debrief`로 복사합니다. 셸에서 `debrief`를 찾으려면 `~/.local/bin`이 `PATH`에 있어야 합니다. LaunchAgent는 절대 경로로 데몬을 띄우므로, 경로가 없어도 재생 자체는 됩니다.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH"
@@ -56,10 +66,11 @@ debrief status
 
 `debrief install`은 다음 순서로 진행합니다.
 
-1. 실행 파일을 `~/.local/bin/debrief`에 복사합니다 (원자적 교체, 모드 `0755`). 그 경로가 디렉터리면 설치를 멈추고 지우지 않습니다.
-2. Supertonic 3을 `~/Library/Application Support/debrief/models/`에 두고 체크섬을 확인합니다.
-3. 선택한 호스트에 MCP, 스킬, 훅을 절대 경로로 넣습니다. Grok 훅은 `~/.grok/hooks/debrief.json` 한 파일이고, 턴마다 읽을 브리핑 문단은 넣지 않습니다.
-4. `~/Library/LaunchAgents/com.debrief.tts.plist`를 쓰고 `debrief daemon`을 부트스트랩합니다.
+1. 이전 위치(`~/Library/Application Support/debrief/`)의 `config.json`·`models/`가 있고 `~/.debrief`에 없으면 옮깁니다.
+2. 소스 빌드는 실행 파일을 `~/.local/bin/debrief`에 복사합니다 (원자적 교체, 모드 `0755`). 그 경로가 디렉터리면 설치를 멈추고 지우지 않습니다. Homebrew 설치는 복사하지 않고 `/opt/homebrew/bin/debrief`를 씁니다.
+3. Supertonic 3을 `~/.debrief/models/`에 두고 체크섬을 확인합니다.
+4. 선택한 호스트에 MCP, 스킬, 훅을 절대 경로로 넣습니다. 실행 파일 경로가 바뀌면 이전에 설치한 훅 항목을 새 항목으로 바꾸고, MCP 항목은 호스트가 덧붙인 필드(Claude의 `type`·`env`)를 남긴 채 `command`만 고칩니다. Grok 훅은 `~/.grok/hooks/debrief.json` 한 파일이고, 턴마다 읽을 브리핑 문단은 넣지 않습니다.
+5. `~/Library/LaunchAgents/com.debrief.tts.plist`를 쓰고 `debrief daemon`을 부트스트랩합니다.
 
 호스트를 제한하려면 `--codex`, `--claude`, `--grok`를 조합합니다. 플래그가 없으면 세 호스트 모두입니다. `--repair`는 소유한 파일을 다시 맞추고, 사용자가 고친 파일은 다이제스트가 다르면 덮어쓰지 않습니다.
 
@@ -171,7 +182,7 @@ Codex 훅은 지금 `hooks.json` 인덱스(빈 그룹을 포함한 배열 위치
 
 ## 설정
 
-재생 정책은 `~/Library/Application Support/debrief/config.json`입니다. 데몬은 발화마다 이 파일을 다시 읽으므로 재시작이 필요 없습니다. 바꾸는 방법은 CLI입니다. 잘못된 값은 파일을 쓰기 전에 거절되고, 저장에 실패하면 `설정을 저장하지 못했습니다.`이며 파일은 그대로입니다. JSON이 깨져 읽히지 않으면 그 발화는 기본값(모드 `normal`, 음소거 꺼짐, 도우미 음성 켜짐)으로 재생됩니다.
+설정은 `~/.debrief/config.json` 한 파일입니다(폴더 권한 `0700`). 데몬은 발화마다 이 파일을 다시 읽으므로 재시작이 필요 없습니다. 바꾸는 방법은 CLI입니다. 잘못된 값은 파일을 쓰기 전에 거절되고, 저장에 실패하면 `설정을 저장하지 못했습니다.`이며 파일은 그대로입니다. JSON이 깨져 읽히지 않으면 그 발화는 기본값(모드 `normal`, 음소거 꺼짐, 도우미 음성 켜짐)으로 재생됩니다.
 
 ```sh
 debrief mute on
@@ -238,7 +249,7 @@ Grok 조각은 이 형태입니다. `command`는 설치된 실행 파일의 절�
 ```toml
 # BEGIN debrief-mcp
 [mcp_servers.debrief]
-command = "/Users/you/.local/bin/debrief"
+command = "/opt/homebrew/bin/debrief"
 args = ["mcp"]
 enabled = true
 startup_timeout_sec = 15
@@ -290,9 +301,9 @@ Codex 도구 이름은 서버 `debrief`의 `speak`와 `install`입니다. Grok�
 ## 디스크
 
 ```text
-~/.local/bin/debrief
-~/Library/Application Support/debrief/config.json
-~/Library/Application Support/debrief/models/
+/opt/homebrew/bin/debrief            (Homebrew. 소스 빌드는 ~/.local/bin/debrief)
+~/.debrief/config.json
+~/.debrief/models/
 ~/Library/Application Support/debrief/install-manifest.json
 ~/Library/Application Support/debrief/session-voices.json
 ~/Library/Application Support/debrief/debrief.sock

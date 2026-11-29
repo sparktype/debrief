@@ -68,6 +68,8 @@ pub struct RuntimeInstaller<'a, M: RuntimeModelInstalling> {
     home: PathBuf,
     codex_paths: crate::CodexPaths,
     source_executable: PathBuf,
+    /// 호스트·LaunchAgent가 가리킬 경로. Homebrew면 brew 링크(복사하지 않음), 아니면 `~/.local/bin` 복사본.
+    executable_url: PathBuf,
     model_installer: M,
     launchctl: &'a dyn LaunchctlRunning,
     user_id: u32,
@@ -82,7 +84,18 @@ impl<'a, M: RuntimeModelInstalling> RuntimeInstaller<'a, M> {
         user_id: u32,
     ) -> Self {
         let codex_paths = crate::CodexPaths::for_home(&home);
-        RuntimeInstaller { home, codex_paths, source_executable, model_installer, launchctl, user_id }
+        let executable_url = crate::paths::executable_url_for(&home, &source_executable);
+        RuntimeInstaller { home, codex_paths, source_executable, executable_url, model_installer, launchctl, user_id }
+    }
+
+    /// 테스트가 Homebrew 링크 자리를 임시 경로로 바꿀 때 쓴다.
+    pub fn with_executable_url(mut self, url: PathBuf) -> Self {
+        self.executable_url = url;
+        self
+    }
+
+    fn is_copied_executable(&self, paths: &DebriefPaths) -> bool {
+        self.executable_url == paths.local_executable_url
     }
 
     pub fn with_codex_paths(mut self, paths: crate::CodexPaths) -> Self {
@@ -92,15 +105,22 @@ impl<'a, M: RuntimeModelInstalling> RuntimeInstaller<'a, M> {
 
     pub fn install(&self, hosts: &HashSet<HostSource>, repair: bool) -> Result<HostInstallResult, RuntimeInstallerError> {
         let paths = DebriefPaths::for_home(&self.home);
-        let previous_executable = fs::read(&paths.executable_url).ok();
-        self.install_executable(&self.source_executable, &paths.executable_url)?;
+        Self::move_legacy_settings(&paths).map_err(|error| RuntimeInstallerError::Io(format!("settings: {error:?}")))?;
+        let recorded_executable = InstallManifest::load(&paths.install_manifest_url)
+            .ok()
+            .and_then(|manifest| manifest.runtime_files.into_iter().find(|f| Path::new(&f.path) == self.executable_url))
+            .map(|owned| owned.sha256);
+        if self.is_copied_executable(&paths) {
+            self.install_executable(&self.source_executable, &self.executable_url)?;
+        }
         self.model_installer.install(repair).map_err(|error| RuntimeInstallerError::Io(format!("model: {error:?}")))?;
-        let host_result = HostInstaller::new(self.home.clone(), paths.executable_url.clone(), None)
+        let host_result = HostInstaller::new(self.home.clone(), self.executable_url.clone(), None)
             .with_codex_paths(self.codex_paths.clone())
             .install(hosts)
             .map_err(|error| RuntimeInstallerError::Io(format!("hosts: {error:?}")))?;
-        let launch_agent_data = EmbeddedTemplates::launch_agent(&paths.executable_url);
-        let executable_changed = previous_executable.as_deref() != fs::read(&paths.executable_url).ok().as_deref();
+        let launch_agent_data = EmbeddedTemplates::launch_agent(&self.executable_url);
+        // brew upgrade는 install 없이 바이너리를 바꾸므로 파일 비교가 아니라 지난 install 기록과 비교한다.
+        let executable_changed = recorded_executable != fs::read(&self.executable_url).ok().map(|data| InstallerDigest::data(&data));
         let plist_changed = fs::read(&paths.launch_agent_url).ok().as_deref() != Some(launch_agent_data.as_bytes());
         // 바이트가 같아도 plist를 다시 쓰면 mtime이 바뀌고, macOS Background Task Management는
         // 로그인 항목의 plist mtime이 바뀔 때마다 재스캔한다. install을 반복 실행하면(루프 등)
@@ -170,13 +190,14 @@ impl<'a, M: RuntimeModelInstalling> RuntimeInstaller<'a, M> {
     pub fn uninstall(&self, hosts: &HashSet<HostSource>) -> Result<HostInstallResult, RuntimeInstallerError> {
         let paths = DebriefPaths::for_home(&self.home);
         let mut manifest = InstallManifest::load(&paths.install_manifest_url).map_err(|error| RuntimeInstallerError::Io(format!("manifest: {error:?}")))?;
-        let host_result = HostInstaller::new(self.home.clone(), paths.executable_url.clone(), None)
+        let host_result = HostInstaller::new(self.home.clone(), self.executable_url.clone(), None)
             .with_codex_paths(self.codex_paths.clone())
             .uninstall(hosts)
             .map_err(|error| RuntimeInstallerError::Io(format!("hosts: {error:?}")))?;
         let mut preserved = host_result.preserved_modified_files;
         self.disable_and_bootout()?;
-        let removable = [paths.launch_agent_url.clone(), paths.executable_url.clone()];
+        // Homebrew 링크는 brew 소유이므로 지우지 않는다. 지우는 것은 install이 복사한 `~/.local/bin` 본뿐이다.
+        let removable = [paths.launch_agent_url.clone(), paths.local_executable_url.clone()];
         for url in &removable {
             let Some(owned) = manifest.runtime_files.iter().find(|f| Path::new(&f.path) == url.as_path()) else { continue };
             if !url.exists() || url.is_dir() {
@@ -190,7 +211,9 @@ impl<'a, M: RuntimeModelInstalling> RuntimeInstaller<'a, M> {
                 preserved.push(url.to_string_lossy().to_string());
             }
         }
-        manifest.runtime_files.retain(|owned| !removable.iter().any(|url| url.as_path() == Path::new(&owned.path)));
+        manifest.runtime_files.retain(|owned| {
+            !removable.iter().chain([&self.executable_url]).any(|url| url.as_path() == Path::new(&owned.path))
+        });
         manifest.save(&paths.install_manifest_url).map_err(|error| RuntimeInstallerError::Io(format!("manifest: {error:?}")))?;
         preserved.sort();
         Ok(HostInstallResult { codex_review_required: false, preserved_modified_files: preserved })
@@ -253,13 +276,41 @@ impl<'a, M: RuntimeModelInstalling> RuntimeInstaller<'a, M> {
 
     fn record_runtime_ownership(&self, paths: &DebriefPaths) -> Result<(), RuntimeInstallerError> {
         let mut manifest = InstallManifest::load(&paths.install_manifest_url).map_err(|error| RuntimeInstallerError::Io(format!("manifest: {error:?}")))?;
-        let urls = [paths.executable_url.clone(), paths.launch_agent_url.clone()];
+        if !self.is_copied_executable(paths) {
+            // Homebrew로 옮겨 왔으면 이전 install이 복사한 본은 더 가리키는 곳이 없다. 기록과 같을 때만 지운다.
+            let local = &paths.local_executable_url;
+            let owned = manifest.runtime_files.iter().find(|f| Path::new(&f.path) == local.as_path());
+            if let (Some(owned), Ok(data)) = (owned, fs::read(local)) {
+                if InstallerDigest::data(&data) == owned.sha256 {
+                    fs::remove_file(local).ok();
+                }
+            }
+            manifest.runtime_files.retain(|owned| Path::new(&owned.path) != local.as_path());
+        }
+        let urls = [self.executable_url.clone(), paths.launch_agent_url.clone()];
         manifest.runtime_files.retain(|owned| !urls.iter().any(|url| url.as_path() == Path::new(&owned.path)));
         for url in &urls {
             let data = fs::read(url).map_err(|error| RuntimeInstallerError::Io(format!("runtime_file: {error:?}")))?;
             manifest.runtime_files.push(OwnedRuntimeFile { path: url.to_string_lossy().to_string(), sha256: InstallerDigest::data(&data) });
         }
         manifest.save(&paths.install_manifest_url).map_err(|error| RuntimeInstallerError::Io(format!("manifest: {error:?}")))
+    }
+
+    /// 0.8.3 이하가 Application Support에 둔 config.json·models를 `~/.debrief`로 옮긴다. 새 위치에 이미 있으면 그대로 둔다.
+    fn move_legacy_settings(paths: &DebriefPaths) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let moves = [(&paths.legacy_config_url, &paths.config_url), (&paths.legacy_models_directory, &paths.models_directory)];
+        if moves.iter().all(|(legacy, _)| !legacy.exists()) {
+            return Ok(());
+        }
+        fs::create_dir_all(&paths.settings_directory)?;
+        fs::set_permissions(&paths.settings_directory, fs::Permissions::from_mode(0o700))?;
+        for (legacy, current) in moves {
+            if legacy.exists() && !current.exists() {
+                fs::rename(legacy, current)?;
+            }
+        }
+        Ok(())
     }
 
     fn path_cstr(path: &Path) -> std::ffi::CString {
@@ -407,6 +458,122 @@ mod tests {
         installer.install(&HashSet::new(), true).unwrap();
 
         assert_eq!(events.values(), vec!["model:true", "enable", "bootout", "bootstrap", "model:true"]);
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn homebrew_install_wires_the_brew_link_without_copying_and_removes_the_old_copy() {
+        let home = temporary_home();
+        let paths = DebriefPaths::for_home(&home);
+        let brew_link = home.join("homebrew/bin/debrief");
+        fs::create_dir_all(brew_link.parent().unwrap()).unwrap();
+        fs::write(&brew_link, "brew-binary").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&brew_link, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::create_dir_all(paths.local_executable_url.parent().unwrap()).unwrap();
+        fs::write(&paths.local_executable_url, "old-copy").unwrap();
+        InstallManifest {
+            hooks: Vec::new(),
+            files: Vec::new(),
+            runtime_files: vec![OwnedRuntimeFile {
+                path: paths.local_executable_url.to_string_lossy().to_string(),
+                sha256: InstallerDigest::data(b"old-copy"),
+            }],
+        }
+        .save(&paths.install_manifest_url)
+        .unwrap();
+        let events = EventLog::new();
+        let model = FakeRuntimeModelInstaller { events: &events, directory: home.join("model"), installed_executable: None };
+        let launchctl = FakeLaunchctlRunner { events: &events, executable_to_observe: None, fail_bootstrap: false };
+        let installer = RuntimeInstaller::new(home.clone(), brew_link.clone(), model, &launchctl, 501).with_executable_url(brew_link.clone());
+
+        installer.install(&HashSet::new(), true).unwrap();
+
+        assert!(!paths.local_executable_url.exists(), "이전 복사본은 지운다");
+        assert_eq!(fs::read(&brew_link).unwrap(), b"brew-binary");
+        assert_eq!(fs::metadata(&brew_link).unwrap().permissions().mode() & 0o777, 0o555, "brew 파일은 건드리지 않는다");
+        assert!(fs::read_to_string(&paths.launch_agent_url).unwrap().contains(&brew_link.to_string_lossy().to_string()));
+        let manifest = InstallManifest::load(&paths.install_manifest_url).unwrap();
+        assert!(!manifest.runtime_files.iter().any(|f| Path::new(&f.path) == paths.local_executable_url));
+
+        installer.uninstall(&HashSet::new()).unwrap();
+        assert_eq!(fs::read(&brew_link).unwrap(), b"brew-binary", "uninstall은 brew 링크를 지우지 않는다");
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn homebrew_upgrade_restarts_the_agent_once_the_brew_binary_changes() {
+        let home = temporary_home();
+        let paths = DebriefPaths::for_home(&home);
+        let brew_link = home.join("homebrew/bin/debrief");
+        fs::create_dir_all(brew_link.parent().unwrap()).unwrap();
+        fs::write(&brew_link, "v1").unwrap();
+        let events = EventLog::new();
+        let model = FakeRuntimeModelInstaller { events: &events, directory: home.join("model"), installed_executable: None };
+        let launchctl = FakeLaunchctlRunner { events: &events, executable_to_observe: None, fail_bootstrap: false };
+        let installer = RuntimeInstaller::new(home.clone(), brew_link.clone(), model, &launchctl, 501).with_executable_url(brew_link.clone());
+        installer.install(&HashSet::new(), true).unwrap();
+        fs::create_dir_all(paths.pid_url.parent().unwrap()).unwrap();
+        fs::write(&paths.pid_url, std::process::id().to_string()).unwrap();
+        fs::write(&paths.socket_url, "socket").unwrap();
+
+        installer.install(&HashSet::new(), true).unwrap();
+        fs::write(&brew_link, "v2").unwrap();
+        installer.install(&HashSet::new(), true).unwrap();
+
+        let bootstraps = events.values().iter().filter(|value| *value == "bootstrap").count();
+        assert_eq!(bootstraps, 2, "{:?}", events.values());
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn install_moves_the_legacy_config_and_models_into_the_settings_directory() {
+        let home = temporary_home();
+        let paths = DebriefPaths::for_home(&home);
+        fs::create_dir_all(paths.legacy_models_directory.join("supertonic-3")).unwrap();
+        fs::write(paths.legacy_models_directory.join("supertonic-3/model.onnx"), "weights").unwrap();
+        fs::write(&paths.legacy_config_url, r#"{"mode":"quiet"}"#).unwrap();
+        let source = home.join("build/debrief");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "binary").unwrap();
+        let events = EventLog::new();
+        let model = FakeRuntimeModelInstaller { events: &events, directory: home.join("model"), installed_executable: None };
+        let launchctl = FakeLaunchctlRunner { events: &events, executable_to_observe: None, fail_bootstrap: false };
+
+        RuntimeInstaller::new(home.clone(), source, model, &launchctl, 501).install(&HashSet::new(), true).unwrap();
+
+        assert_eq!(fs::read_to_string(&paths.config_url).unwrap(), r#"{"mode":"quiet"}"#);
+        assert_eq!(fs::read(paths.models_directory.join("supertonic-3/model.onnx")).unwrap(), b"weights");
+        assert!(!paths.legacy_config_url.exists());
+        assert!(!paths.legacy_models_directory.exists());
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(fs::metadata(&paths.settings_directory).unwrap().permissions().mode() & 0o777, 0o700);
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn install_keeps_an_existing_settings_directory_over_the_legacy_files() {
+        let home = temporary_home();
+        let paths = DebriefPaths::for_home(&home);
+        fs::create_dir_all(paths.legacy_config_url.parent().unwrap()).unwrap();
+        fs::write(&paths.legacy_config_url, "old").unwrap();
+        fs::create_dir_all(&paths.settings_directory).unwrap();
+        fs::write(&paths.config_url, "new").unwrap();
+        let source = home.join("build/debrief");
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, "binary").unwrap();
+        let events = EventLog::new();
+        let model = FakeRuntimeModelInstaller { events: &events, directory: home.join("model"), installed_executable: None };
+        let launchctl = FakeLaunchctlRunner { events: &events, executable_to_observe: None, fail_bootstrap: false };
+
+        RuntimeInstaller::new(home.clone(), source, model, &launchctl, 501).install(&HashSet::new(), true).unwrap();
+
+        assert_eq!(fs::read_to_string(&paths.config_url).unwrap(), "new");
+        assert_eq!(fs::read_to_string(&paths.legacy_config_url).unwrap(), "old");
 
         fs::remove_dir_all(&home).ok();
     }

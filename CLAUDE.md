@@ -86,12 +86,12 @@ cargo build --release
 - Python / Node / FastAPI / Prometheus / DLQ
 - HTML comment speech envelope / Stop·SubagentStop speech extraction
 - PreToolUse / PostToolUse
-- `debrief speak` CLI와 메뉴바 앱. 설치 목적지는 `~/.local/bin/debrief`입니다.
+- `debrief speak` CLI와 메뉴바 앱. 실행 파일은 Homebrew 설치면 `/opt/homebrew/bin/debrief`(복사하지 않음), 소스 빌드면 `~/.local/bin/debrief` 복사본입니다. 설정은 `~/.debrief/config.json`, 모델은 `~/.debrief/models`(소켓·세션 상태·매니페스트는 Application Support)
 
 ## Speech 흐름 (MCP)
 
 ```text
-호스트가 ~/.local/bin/debrief 절대 경로로 spawn
+호스트가 /opt/homebrew/bin/debrief(소스 빌드는 ~/.local/bin/debrief) 절대 경로로 spawn
   → debrief mcp
       → tools/call speak { text, voice, speed, volume, priority?, lane?, emotion?, session?, intent? }
       → 검증 후 UDS enqueue (ModePolicy: mute / companionEnabled / subagent / ceiling)
@@ -129,7 +129,7 @@ cargo build --release
 ./target/release/debrief install --repair   # 또는 --claude / --codex / --grok
 ```
 
-MCP가 이미 되면 `install` 도구로 repair 가능합니다. Hook·MCP command는 HostInstaller가 `~/.local/bin/debrief` 절대 경로로 merge합니다.
+MCP가 이미 되면 `install` 도구로 repair 가능합니다. Hook·MCP command는 HostInstaller가 `executable_url_for`가 고른 절대 경로로 merge합니다.
 
 전송 실패·합성 실패는 `~/Library/Caches/debrief/last-error.json`에 기록되며 `debrief doctor`에 표시됩니다. 에이전트 완료는 막지 않습니다.
 

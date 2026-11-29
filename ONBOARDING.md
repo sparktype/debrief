@@ -25,7 +25,7 @@ cargo build --release
 env -u HF_HUB_OFFLINE ./target/release/debrief install
 ```
 
-`debrief install` copies the executable to `~/.local/bin/debrief`. LaunchAgent starts that path, so playback works even when the shell cannot see `debrief`. The CLI commands below need `~/.local/bin` on `PATH`. The tap still has `Formula/chorus.rb` for tag `v0.0.1`, which builds the previous `chorus` binary.
+A Homebrew install is not copied: LaunchAgent, MCP, and hooks run `/opt/homebrew/bin/debrief`. After `brew upgrade sparktype/tap/debrief`, run `debrief restart` (and `debrief install --repair` when the CHANGELOG says so). Coming from 0.8.3 or earlier, run `debrief install --repair` once: it moves `config.json` and the model to `~/.debrief`, rewires hooks and MCP, and removes the old `~/.local/bin/debrief` copy when it matches the install record. A source build copies the executable to `~/.local/bin/debrief`; the CLI commands below then need `~/.local/bin` on `PATH`. The tap still has `Formula/chorus.rb` for tag `v0.0.1`, which builds the previous `chorus` binary.
 
 After `debrief install`:
 
@@ -72,11 +72,11 @@ debrief restart
 - **doctor** — findings, including MCP wiring. The first matching recovery is `debrief install --repair` or `debrief start`
 - **start / stop** — bootstrap an existing LaunchAgent, or disable and bootout it. Stop keeps the binary and the plist
 
-Agents call MCP `speak`. Hosts spawn `~/.local/bin/debrief mcp` after install. `debrief speak` is not a command.
+Agents call MCP `speak`. Hosts spawn `/opt/homebrew/bin/debrief mcp` (source build: `~/.local/bin/debrief mcp`) after install. `debrief speak` is not a command.
 
 ## Configuration
 
-Playback policy lives in `~/Library/Application Support/debrief/config.json`. The daemon reloads it on every utterance. Change it with the CLI. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
+Settings live in one file, `~/.debrief/config.json`; the model is in `~/.debrief/models`. The daemon reloads it on every utterance. Change it with the CLI. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
 
 ```sh
 debrief mute on

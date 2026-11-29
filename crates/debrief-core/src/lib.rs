@@ -76,7 +76,7 @@ pub use model_installer::{
     InstalledModel, ModelDownloading, ModelInstaller, ModelInstallerError, UreqModelDownloader,
 };
 pub use model_manifest::{ModelAsset, ModelManifest, ModelManifestError};
-pub use paths::{current_executable_url, DebriefPaths};
+pub use paths::{current_executable_url, executable_url_for, DebriefPaths, HOMEBREW_EXECUTABLE};
 pub use resident_service::{is_foreign_host_running, ProvisioningFailed, ResidentService, ResidentServiceError};
 pub use runtime_installer::{RuntimeInstaller, RuntimeInstallerError, RuntimeModelInstalling, ServiceStartResult};
 pub use session_state::{project_label, SessionEntry, SessionStateError, SessionStateStore, SessionStates};

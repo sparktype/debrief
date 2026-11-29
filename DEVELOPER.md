@@ -58,10 +58,10 @@ The pre-rewrite Swift sources (`Sources/`, `SwiftTests/`, `Package.swift`) have 
 
 ```text
 debrief install
-        │ copies ~/.local/bin/debrief
+        │ Homebrew: wires /opt/homebrew/bin/debrief (no copy) · source build: copies ~/.local/bin/debrief
         ▼
 LaunchAgent (com.debrief.tts, gui/<uid>, KeepAlive)
-        │ ProgramArguments: [~/.local/bin/debrief, "daemon"]
+        │ ProgramArguments: [<executable>, "daemon"]
         ▼
 debrief daemon
         └── ResidentService
@@ -74,7 +74,7 @@ debrief daemon
 debrief mute | mode | companion | status | doctor | start | stop
 
 Codex / Claude / Grok
-  │ spawn: ~/.local/bin/debrief mcp   (stdio MCP)
+  │ spawn: <executable> mcp   (stdio MCP)
   ▼
 debrief mcp
   ├── tools/call speak   → validate → UDS → ResidentService
@@ -93,7 +93,7 @@ Skills installed for every host: **`debrief-install`**, **`debrief-speak`**. The
 
 Claude Code reads user-scope MCP servers from `~/.claude.json` only — `mcpServers` in `~/.claude/settings.json` is ignored. `HostInstaller` strips a legacy debrief entry from `settings.json` on every install/repair and writes the registration to `~/.claude.json` instead.
 
-MCP registration points at `~/.local/bin/debrief` with `args: ["mcp"]`. TOML hosts use ownership markers `# BEGIN debrief-mcp` / `# END debrief-mcp`. `tool_timeout_sec = 120` (install may run longer than speak).
+MCP registration points at the executable (`executable_url_for`: `/opt/homebrew/bin/debrief` when running from the Homebrew Cellar, else `~/.local/bin/debrief`) with `args: ["mcp"]`. When the path changes, a JSON entry whose `command`/`args` still match the recorded registration gets only those two keys rewritten (host-added `type`/`env` stay), and previously owned hook entries that differ from the current entry are removed. TOML hosts use ownership markers `# BEGIN debrief-mcp` / `# END debrief-mcp`. `tool_timeout_sec = 120` (install may run longer than speak).
 
 ## Speech contract (MCP `speak`)
 
@@ -139,7 +139,7 @@ Uses the MCP process executable as the source binary for `RuntimeInstaller` (sam
 
 ## Runtime lifecycle
 
-`debrief install` copies the executable to `~/.local/bin/debrief` (atomic write via `renameatx_np`, mode 0755; a directory at that path is refused), installs the pinned model, host MCP, skills, Claude/Codex/Grok hooks, and LaunchAgent `com.debrief.tts`. A successful install then asks the daemon to speak one work-lane confirmation. If the daemon or audio is unavailable, install still exits 0 and records `install/chime_unavailable`. Bootstrap is `enable`, `bootout`, `bootstrap`, with one retry. Owned-file digests prevent uninstall from removing a binary whose contents differ from the manifest.
+`debrief install` first moves a legacy `~/Library/Application Support/debrief/config.json` and `models/` to `~/.debrief/` when the new path is empty. A source build then copies the executable to `~/.local/bin/debrief` (atomic write via `renameatx_np`, mode 0755; a directory at that path is refused). A Homebrew install neither copies nor chmods the brew link; uninstall never removes it, and install removes a previous `~/.local/bin/debrief` copy whose digest matches the manifest. The agent restarts when the executable digest differs from the last install record. Install then puts the pinned model in `~/.debrief/models`, host MCP, skills, Claude/Codex/Grok hooks, and LaunchAgent `com.debrief.tts`. A successful install then asks the daemon to speak one work-lane confirmation. If the daemon or audio is unavailable, install still exits 0 and records `install/chime_unavailable`. Bootstrap is `enable`, `bootout`, `bootstrap`, with one retry. Owned-file digests prevent uninstall from removing a binary whose contents differ from the manifest.
 
 `debrief start` bootstraps the existing plist and does not rewrite it. A live pid prints `이미 실행 중입니다.` and does not bootout. `debrief stop` disables and bootouts the job, keeps the plist and the binary, and prints `서비스를 중지했습니다.` `debrief daemon` parks until SIGTERM or SIGINT. A second live daemon exits 0. A missing model records `last-error.json`, skips the socket, and stays running so KeepAlive does not spin.
 
