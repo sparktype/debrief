@@ -5,6 +5,13 @@
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-11-29
+
+`brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`로 적용합니다.
+
+### 수정
+- Codex 서브에이전트가 부모 기록을 압축한 채 시작할 때마다 "컨텍스트를 정리하고 있습니다."가 반복되던 문제. 사용자 프롬프트를 받은 적 없는 세션의 압축은 알리지 않고, 같은 세션의 압축 알림은 2분 쿨다운을 둡니다.
+
 ## [0.8.1] - 2026-11-29
 
 `brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`로 적용합니다. 줄어든 훅 지침과 스킬은 새 세션부터 반영됩니다.
