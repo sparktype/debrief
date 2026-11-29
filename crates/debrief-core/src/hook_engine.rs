@@ -165,6 +165,8 @@ impl<'a> HookEngine<'a> {
     fn cooldown_seconds(name: HookEventName) -> Option<u64> {
         match name {
             HookEventName::Notification => Some(300),
+            // 서브에이전트를 여럿 띄우면 압축이 몇 초 간격으로 거듭된다.
+            HookEventName::PreCompact | HookEventName::PostCompact => Some(120),
             HookEventName::PermissionDenied | HookEventName::TeammateIdle | HookEventName::TaskCompleted => Some(120),
             _ => None,
         }
@@ -269,13 +271,17 @@ impl<'a> HookEngine<'a> {
                         }
                         _ => {}
                     }
-                    let allowed = cooldown
-                        .map(|seconds| {
-                            // 입력 대기 알림이 최근에 나갔다고 백그라운드 완료까지 가리지 않게 따로 센다.
-                            let kind = if background_completed { "Notification:agent_completed" } else { event.name.as_str() };
-                            states.allow_notice(&event.session_id, kind, now, seconds)
-                        })
-                        .unwrap_or(true);
+                    // Codex 서브에이전트는 부모 기록을 압축한 채로 시작하므로 사용자 프롬프트가 없던 세션의 압축은 알리지 않는다.
+                    let compaction = matches!(event.name, HookEventName::PreCompact | HookEventName::PostCompact);
+                    let prompted = states.sessions.get(&event.session_id).is_some_and(|entry| entry.prompted);
+                    let allowed = (!compaction || prompted)
+                        && cooldown
+                            .map(|seconds| {
+                                // 입력 대기 알림이 최근에 나갔다고 백그라운드 완료까지 가리지 않게 따로 센다.
+                                let kind = if background_completed { "Notification:agent_completed" } else { event.name.as_str() };
+                                states.allow_notice(&event.session_id, kind, now, seconds)
+                            })
+                            .unwrap_or(true);
                     let label = self.configuration.session_label.then(|| states.label_for(&event.session_id, now));
                     (long_turn_elapsed, label.flatten(), allowed, false)
                 })
@@ -930,6 +936,7 @@ mod tests {
         assert_eq!(say(with_subtype(HookEventName::Notification, "agent_completed"), 0), "Background task finished or stopped.");
         assert_eq!(say(event_in(HookEventName::Elicitation, "a", "/w/p"), 0), "More input is needed.");
         assert_eq!(say(event_in(HookEventName::PermissionDenied, "a", "/w/p"), 0), "Auto mode denied a tool call.");
+        engine.handle_at(&event_in(HookEventName::UserPromptSubmit, "s", "/w/p"), HostSource::Claude, 0);
         assert_eq!(say(with_subtype(HookEventName::PreCompact, "auto"), 0), "Compacting the context.");
         let mut long = event_in(HookEventName::UserPromptSubmit, "l", "/w/p");
         engine.handle_at(&long, HostSource::Claude, 0);
@@ -984,8 +991,31 @@ mod tests {
     }
 
     #[test]
+    fn compaction_without_a_user_prompt_or_within_cooldown_is_silent() {
+        let dir = state_dir("compact-subagent");
+        let state = SessionStateStore::new(dir.join("state.json"));
+        let engine = engine_with(&state, DebriefConfiguration::default());
+        let compact = |name, session: &str, at| {
+            engine.handle_at(&HookEvent { subtype: Some("auto".into()), ..event_in(name, session, "/w/p") }, HostSource::Codex, at).notice
+        };
+        // Codex 서브에이전트는 부모 기록을 압축한 채로 시작한다. 사용자 프롬프트가 없던 세션이다.
+        assert!(compact(HookEventName::PreCompact, "child", 10).is_none());
+        assert!(compact(HookEventName::PostCompact, "child", 11).is_none());
+        engine.handle_at(&event_in(HookEventName::UserPromptSubmit, "main", "/w/p"), HostSource::Codex, 0);
+        assert!(compact(HookEventName::PreCompact, "main", 10).is_some());
+        assert!(compact(HookEventName::PostCompact, "main", 12).is_some());
+        assert!(compact(HookEventName::PreCompact, "main", 20).is_none(), "2분 안에 거듭된 압축");
+        assert!(compact(HookEventName::PostCompact, "main", 22).is_none());
+        assert!(compact(HookEventName::PreCompact, "main", 200).is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn auto_compaction_speaks_before_and_chimes_after_manual_is_silent() {
-        let engine = HookEngine::new(None);
+        let dir = state_dir("compact-auto");
+        let state = SessionStateStore::new(dir.join("state.json"));
+        let engine = engine_with(&state, DebriefConfiguration::default());
+        engine.handle_at(&event_in(HookEventName::UserPromptSubmit, "s", "/w/p"), HostSource::Claude, 0);
         let before = engine.handle_at(&with_subtype(HookEventName::PreCompact, "auto"), HostSource::Claude, 10).notice.unwrap();
         assert_eq!(before.envelope.text, "컨텍스트를 정리하고 있습니다.");
         assert_eq!(before.cue, None);
@@ -994,6 +1024,7 @@ mod tests {
         assert_eq!(after.cue, Some(crate::earcon::Earcon::Done));
         assert!(engine.handle_at(&with_subtype(HookEventName::PreCompact, "manual"), HostSource::Claude, 30).notice.is_none());
         assert!(engine.handle_at(&with_subtype(HookEventName::PostCompact, "manual"), HostSource::Claude, 40).notice.is_none());
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -17,6 +17,9 @@ pub struct SessionEntry {
     pub turn_started: Option<u64>,
     #[serde(default)]
     pub spoken: bool,
+    /// 사용자 프롬프트를 한 번이라도 받은 세션인지. 서브에이전트는 받지 않는다.
+    #[serde(default)]
+    pub prompted: bool,
     /// 알림 종류별 마지막 발화 시각(쿨다운 판정용).
     #[serde(default)]
     pub notice_at: HashMap<String, u64>,
@@ -41,6 +44,7 @@ impl SessionStates {
         let entry = self.sessions.entry(session_id.to_string()).or_default();
         entry.turn_started = Some(now);
         entry.spoken = false;
+        entry.prompted = true;
         entry.last_seen = now;
     }
 
