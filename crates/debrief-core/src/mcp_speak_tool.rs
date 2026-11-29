@@ -62,13 +62,16 @@ impl McpSpeakTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| CommandError::Usage("speak requires string text".to_string()))?
             .to_string();
-        let voice = object
-            .get("voice")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| CommandError::Usage("speak requires string voice".to_string()))?
-            .to_string();
-        let speed = Self::number(object.get("speed"), "speed")?;
-        let volume = Self::number(object.get("volume"), "volume")?;
+        // 도우미 레인은 세션 목소리를 쓰므로 voice·speed·volume을 생략하면 기본값으로 채운다(호출마다 출력 토큰을 줄인다).
+        let voice = match object.get("voice") {
+            None | Some(Value::Null) => "F1".to_string(),
+            Some(value) => value
+                .as_str()
+                .ok_or_else(|| CommandError::Usage("speak requires string voice".to_string()))?
+                .to_string(),
+        };
+        let speed = Self::number_or(object.get("speed"), "speed", 0.93)?;
+        let volume = Self::number_or(object.get("volume"), "volume", 0.85)?;
         let priority = Self::optional_priority(object.get("priority"))?;
         let lane = Self::optional_lane(object.get("lane"))?;
         let emotion = Self::optional_emotion(object.get("emotion"))?;
@@ -175,6 +178,13 @@ impl McpSpeakTool {
         }
     }
 
+    fn number_or(value: Option<&Value>, name: &str, default: f64) -> Result<f64, CommandError> {
+        match value {
+            None | Some(Value::Null) => Ok(default),
+            value => Self::number(value, name),
+        }
+    }
+
     fn number(value: Option<&Value>, name: &str) -> Result<f64, CommandError> {
         match value {
             Some(Value::Number(n)) => n.as_f64(),
@@ -240,8 +250,15 @@ mod tests {
     }
 
     #[test]
-    fn parse_requires_all_fields() {
-        assert!(McpSpeakTool::parse_arguments(&obj(&[("text", Value::String("hi".to_string()))])).is_err());
+    fn parse_defaults_voice_speed_and_volume_so_briefings_send_only_text() {
+        assert!(McpSpeakTool::parse_arguments(&obj(&[])).is_err(), "text는 필수");
+        let args = McpSpeakTool::parse_arguments(&obj(&[("text", Value::String("hi".to_string()))])).unwrap();
+        assert_eq!((args.voice.as_str(), args.speed, args.volume), ("F1", 0.93, 0.85));
+        assert!(McpSpeakTool::parse_arguments(&obj(&[("text", Value::String("hi".to_string())), ("speed", Value::Bool(true))])).is_err());
+    }
+
+    #[test]
+    fn parse_reads_explicit_voice_speed_and_volume() {
         let args = McpSpeakTool::parse_arguments(&obj(&[
             ("text", Value::String("빌드를 완료했습니다.".to_string())),
             ("voice", Value::String("F1".to_string())),

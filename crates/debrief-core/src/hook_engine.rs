@@ -490,7 +490,8 @@ mod tests {
 
         assert!(text(first).contains("F1 (연아)"));
         assert!(text(second).contains("F2 (마리)"));
-        assert!(text(again).contains("F1 (연아)"));
+        // 프롬프트마다 들어가는 줄은 목소리를 다시 적지 않는다(서버가 세션 목소리를 쓴다).
+        assert!(text(again).contains("session=alpha"));
         let subagent_text = text(subagent);
         assert!(subagent_text.contains("M1"));
         assert!(!subagent_text.contains("session="));
@@ -498,8 +499,8 @@ mod tests {
     }
 
     #[test]
-    fn user_prompt_submit_defaults_to_main_voice_without_agent_type() {
-        let event = event(HookEventName::UserPromptSubmit, "s", None, None, None);
+    fn session_start_defaults_to_main_voice_without_agent_type() {
+        let event = event(HookEventName::SessionStart, "s", None, None, None);
         let result = HookEngine::new(None).handle(&event, HostSource::Claude);
         assert!(String::from_utf8(result.stdout).unwrap().contains("F1"));
     }

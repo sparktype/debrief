@@ -183,8 +183,8 @@ At the end of each user-visible turn, call speak **once**. Two short sentences i
 | Field | Required | Notes |\n\
 |-------|----------|--------|\n\
 | text | yes | ≤ 800 chars |\n\
-| voice | yes | F1…M5. On `lane=companion` the server uses the user's `companionVoice` if set, else one rotating voice per `session`. Work lane uses this value |\n\
-| speed / volume | yes | ~0.93 (0.7–2.0) / ~0.85 (0.0–1.0) |\n\
+| voice | no | F1…M5 (default F1). On `lane=companion` the server uses the user's `companionVoice` if set, else one rotating voice per `session`, so omit it. Work lane uses this value |\n\
+| speed / volume | no | default 0.93 (0.7–2.0) / 0.85 (0.0–1.0) |\n\
 | session | no | Host session id from the hook; keeps the companion voice |\n\
 | lane | no | `companion` (default) / `work` (facts only, prefer `neutral`) |\n\
 | priority | no | `main` / `subagent` |\n\

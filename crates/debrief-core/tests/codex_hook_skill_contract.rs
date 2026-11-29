@@ -39,8 +39,10 @@ fn codex_native_hooks_keep_the_fixed_voice_and_session_in_compact_prompt_output(
         &HookCommandRunner::run(&input("UserPromptSubmit"), HostSource::Codex, home.path()),
         "UserPromptSubmit",
     );
+    // 고정 목소리는 SessionStart에만 적는다. 프롬프트마다의 줄은 서버가 목소리를 채우므로 생략한다.
+    assert!(start.contains("voice M3"), "{start}");
+    assert!(!prompt.contains("voice"), "{prompt}");
     for text in [&start, &prompt] {
-        assert!(text.contains("voice M3"), "{text}");
         assert!(text.contains(SESSION), "{text}");
         assert!(text.contains("speak") && text.contains("debrief"), "{text}");
         assert!(

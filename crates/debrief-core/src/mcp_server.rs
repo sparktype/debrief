@@ -79,9 +79,9 @@ Do not put HTML comments or JSON speech metadata in the assistant message body."
                 "type": "object",
                 "properties": {
                     "text": {"type": "string"},
-                    "voice": {"type": "string"},
-                    "speed": {"type": "number"},
-                    "volume": {"type": "number"},
+                    "voice": {"type": "string", "description": "Omit for companion (session voice is used); pass F1–M5 for work"},
+                    "speed": {"type": "number", "description": "default 0.93"},
+                    "volume": {"type": "number", "description": "default 0.85"},
                     "priority": {
                         "type": "string",
                         "description": "main (default) or subagent; focus/quiet/night suppress subagent",
@@ -107,7 +107,7 @@ Do not put HTML comments or JSON speech metadata in the assistant message body."
                         "enum": ["decision"],
                     },
                 },
-                "required": ["text", "voice", "speed", "volume"],
+                "required": ["text"],
             },
         })
     }
