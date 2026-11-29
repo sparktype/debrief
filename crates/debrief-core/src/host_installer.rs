@@ -1359,6 +1359,29 @@ mod tests {
     }
 
     #[test]
+    fn install_heals_a_table_that_codex_reserialized_without_markers() {
+        let home = temporary_home();
+        let codex_config = home.join(".codex/config.toml");
+        install_codex(&home, "/Users/example/.local/bin/debrief");
+        // 0.8.4 업그레이드에서 실제로 본 모양: 마커 없음, enabled가 앞, 숫자는 15.0·120.0.
+        fs::write(
+            &codex_config,
+            "[mcp_servers.kordoc]\ncommand = \"npx\"\n\n[mcp_servers.debrief]\nenabled = true\ncommand = \"/Users/example/.local/bin/debrief\"\nargs = [\"mcp\"]\nstartup_timeout_sec = 15.0\ntool_timeout_sec = 120.0\n\n[mcp_servers.graft]\ncommand = \"graft\"\n",
+        )
+        .unwrap();
+
+        let result = install_codex(&home, "/opt/homebrew/bin/debrief");
+
+        let toml = fs::read_to_string(&codex_config).unwrap();
+        assert!(toml.contains("command = \"/opt/homebrew/bin/debrief\""), "{toml}");
+        assert!(!toml.contains(".local/bin"), "{toml}");
+        assert!(toml.contains("[mcp_servers.kordoc]") && toml.contains("[mcp_servers.graft]"));
+        assert!(result.preserved_modified_files.is_empty(), "{:?}", result.preserved_modified_files);
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
     fn install_still_preserves_a_customized_owned_toml_block() {
         let home = temporary_home();
         let codex_config = home.join(".codex/config.toml");

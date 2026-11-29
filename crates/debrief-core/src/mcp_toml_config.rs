@@ -33,12 +33,23 @@ impl McpTomlConfig {
 
     /// `command =` 줄을 빼면 두 조각이 같은가. 설치 경로만 달라진 경우를 사용자 수정과 구분한다.
     pub fn same_except_command(a: &str, b: &str) -> bool {
+        // Codex가 테이블을 다시 쓰면 키 순서와 숫자 표기(15 → 15.0)가 바뀐다. 평평한 key = value 테이블만 다룬다.
         let significant = |text: &str| -> Vec<String> {
-            text.lines()
+            let mut lines: Vec<String> = text
+                .lines()
                 .map(str::trim)
                 .filter(|line| !line.is_empty() && !line.starts_with("command ="))
-                .map(str::to_string)
-                .collect()
+                .map(|line| match line.split_once('=') {
+                    Some((key, value)) => {
+                        let value = value.trim();
+                        let value = value.parse::<f64>().map(|number| number.to_string()).unwrap_or_else(|_| value.to_string());
+                        format!("{} = {value}", key.trim())
+                    }
+                    None => line.to_string(),
+                })
+                .collect();
+            lines.sort();
+            lines
         };
         significant(a) == significant(b)
     }
@@ -154,6 +165,15 @@ mod tests {
         assert!(McpTomlConfig::same_except_command(a, "[mcp_servers.debrief]\ncommand = \"/b\"\nargs = [\"mcp\"]"));
         assert!(!McpTomlConfig::same_except_command(a, "[mcp_servers.debrief]\ncommand = \"/a\"\nargs = [\"mcp\", \"x\"]"));
         assert!(!McpTomlConfig::same_except_command(a, "[mcp_servers.debrief]\ncommand = \"/a\"\nargs = [\"mcp\"]\nenabled = false"));
+    }
+
+    #[test]
+    fn same_except_command_tolerates_codex_reserializing_the_table() {
+        // Codex는 config.toml을 다시 쓰면서 마커를 버리고 키 순서·숫자 표기를 바꾼다.
+        let ours = "[mcp_servers.debrief]\ncommand = \"/old\"\nargs = [\"mcp\"]\nenabled = true\nstartup_timeout_sec = 15\ntool_timeout_sec = 120";
+        let codex = "[mcp_servers.debrief]\nenabled = true\ncommand = \"/new\"\nargs = [\"mcp\"]\nstartup_timeout_sec = 15.0\ntool_timeout_sec = 120.0";
+        assert!(McpTomlConfig::same_except_command(ours, codex));
+        assert!(!McpTomlConfig::same_except_command(ours, &codex.replace("120.0", "300.0")));
     }
 
     #[test]
