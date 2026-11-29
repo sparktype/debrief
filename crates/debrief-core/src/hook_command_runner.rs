@@ -370,7 +370,7 @@ mod tests {
     #[test]
     fn notice_without_daemon_still_succeeds_and_records_the_failure() {
         let home = temporary_home();
-        let payload = br#"{"hook_event_name":"PermissionRequest","session_id":"s"}"#;
+        let payload = br#"{"hook_event_name":"StopFailure","session_id":"s"}"#;
 
         let output = HookCommandRunner::run(payload, HostSource::Codex, &home);
 

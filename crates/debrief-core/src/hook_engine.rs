@@ -86,7 +86,7 @@ impl<'a> HookEngine<'a> {
     }
 
     pub fn handle_at(&self, event: &HookEvent, source: HostSource, now: u64) -> HookResult {
-        let (notice, remind) = self.notice_for(event, now);
+        let (notice, remind) = self.notice_for(event, source, now);
         if remind {
             return HookResult {
                 stdout: Self::reminder_output(event, source),
@@ -205,7 +205,7 @@ impl<'a> HookEngine<'a> {
 
     /// 세션 상태를 갱신하고, 이 이벤트가 알림을 내야 하면 요청을 만든다.
     /// 두 번째 값이 참이면 알림 대신 Stop을 되돌려 브리핑을 요청한다(이때 턴은 닫지 않는다).
-    fn notice_for(&self, event: &HookEvent, now: u64) -> (Option<SpeechRequest>, bool) {
+    fn notice_for(&self, event: &HookEvent, source: HostSource, now: u64) -> (Option<SpeechRequest>, bool) {
         // 자동 승인 모드에서는 분류기 판정 전에 PermissionRequest가 돌아 실제 대화상자가 아니다.
         // 그 모드에서 사용자에게 정말 뜬 대화상자는 Notification `permission_prompt`로 알 수 있다.
         let auto_approving = matches!(event.permission_mode.as_deref(), Some("auto" | "bypassPermissions" | "dontAsk"));
@@ -230,7 +230,8 @@ impl<'a> HookEngine<'a> {
             HookEventName::TeammateIdle | HookEventName::TaskCompleted => self.configuration.team_notices,
             // 수동 `/compact`는 사용자가 직접 한 것이라 알리지 않는다.
             HookEventName::PreCompact | HookEventName::PostCompact => event.subtype.as_deref() == Some("auto"),
-            HookEventName::PermissionRequest => prompt_shown || !auto_approving,
+            // Codex runs this hook before other hooks and automatic review decide; it does not prove a person is waiting.
+            HookEventName::PermissionRequest => source != HostSource::Codex && (prompt_shown || !auto_approving),
             HookEventName::Stop
             | HookEventName::StopFailure
             | HookEventName::Elicitation
@@ -601,7 +602,7 @@ mod tests {
     fn permission_request_still_notifies_without_state_store() {
         let result = HookEngine::new(None).handle_at(
             &event(HookEventName::PermissionRequest, "s", None, None, None),
-            HostSource::Codex,
+            HostSource::Claude,
             0,
         );
         assert_eq!(result.notice.unwrap().envelope.voice, "F1");
@@ -775,6 +776,18 @@ mod tests {
         let stop = engine.handle_at(&event_in(HookEventName::Stop, "s", "/w/p"), HostSource::Claude, 500);
         assert!(stop.notice.is_none(), "실패로 끝난 턴을 완료 알림이 다시 말하지 않는다");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn codex_permission_request_does_not_claim_a_user_is_waiting() {
+        let engine = HookEngine::new(None);
+        for mode in [None, Some("default"), Some("acceptEdits")] {
+            let request = HookEvent {
+                permission_mode: mode.map(str::to_string),
+                ..event_in(HookEventName::PermissionRequest, "s", "/w/p")
+            };
+            assert!(engine.handle_at(&request, HostSource::Codex, 100).notice.is_none(), "{mode:?}");
+        }
     }
 
     #[test]
