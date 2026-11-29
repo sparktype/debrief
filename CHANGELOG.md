@@ -5,6 +5,16 @@
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-29
+
+`brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`로 적용합니다. 줄어든 훅 지침과 스킬은 새 세션부터 반영됩니다.
+
+### 수정
+- Claude Code 자동 모드(`permission_mode`가 auto·bypassPermissions·dontAsk)에서 분류기 판정 전에 도는 PermissionRequest 훅이 실제 대화상자 없이 "권한 승인을 기다리고 있습니다."를 말하던 문제. 자동 모드에서 실제로 뜬 대화상자는 Notification `permission_prompt`로 알립니다.
+
+### 변경
+- MCP `speak`의 `voice`·`speed`·`volume`이 선택 인자가 되었습니다(기본 F1·0.93·0.85, companion은 세션 목소리). 프롬프트마다 들어가는 훅 지침과 스킬 표에서 이 인자를 빼 매 턴 토큰을 줄였습니다.
+
 ## [0.8.0] - 2026-11-25
 
 `brew upgrade sparktype/tap/debrief` 다음 `debrief install --repair`로 적용합니다. 설치·복구가 물러난 `debrief-setup` 스킬을 지우고 줄어든 훅 지침을 넣으며, 새 세션부터 반영됩니다. 도우미 목소리를 고정하려면 설정에 `"companionVoice": "F1"`처럼 넣습니다.
