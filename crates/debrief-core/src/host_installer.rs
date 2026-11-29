@@ -145,10 +145,12 @@ impl HostInstaller {
         let mut root = Self::read_settings(&settings_url)?;
         let mut hooks = Self::hooks_object(&root)?;
 
-        // repair 시 이전에 소유했던 Stop/SubagentStop(및 폐지된 이벤트)을 제거한다.
+        // repair 시 이전에 소유했던 Stop/SubagentStop(및 폐지된 이벤트)과, 실행 파일 경로가 바뀌어
+        // 지금 항목과 달라진 이전 항목을 제거한다(남기면 옛 경로 훅이 함께 돈다).
         let host_events = EmbeddedTemplates::hook_events(host);
         let active_events: HashSet<HookEventName> = host_events.iter().copied().collect();
-        for owned in previous_hooks.iter().filter(|owned| !active_events.contains(&owned.event)) {
+        let current_hook = self.hook_digest(host)?;
+        for owned in previous_hooks.iter().filter(|owned| !active_events.contains(&owned.event) || owned.sha256 != current_hook) {
             let mut entries = Self::event_entries(host, owned.event, &hooks)?;
             entries.retain(|entry| InstallerDigest::json(entry).ok().as_deref() != Some(owned.sha256.as_str()));
             if entries.is_empty() {
@@ -225,15 +227,23 @@ impl HostInstaller {
 
         if let Some(existing) = mcp_servers.get("debrief").cloned() {
             let current = InstallerDigest::json(&existing).map_err(|_| HostInstallerError::Io)?;
-            let previously_owned = previous_files.iter().any(|f| f.path == mcp_path && f.sha256 == current);
+            // 호스트가 덧붙인 필드(Claude의 type·env)를 빼고 보면 이전에 쓴 등록 그대로인가.
+            let written = serde_json::json!({"command": existing.get("command"), "args": existing.get("args")});
+            let written = InstallerDigest::json(&written).map_err(|_| HostInstallerError::Io)?;
+            let previously_owned = previous_files.iter().any(|f| f.path == mcp_path && (f.sha256 == current || f.sha256 == written));
             if current != digest && !previously_owned {
                 preserved.push(mcp_path.clone());
                 if let Some(previous) = previous_files.iter().find(|f| f.path == mcp_path) {
                     owned_files.push(previous.clone());
                 }
             } else {
-                mcp_servers.insert("debrief".to_string(), registration);
-                owned_files.push(OwnedInstalledFile { host, path: mcp_path, sha256: digest });
+                let mut merged = existing.as_object().cloned().unwrap_or_default();
+                merged.insert("command".to_string(), registration["command"].clone());
+                merged.insert("args".to_string(), registration["args"].clone());
+                let merged = Value::Object(merged);
+                let sha256 = InstallerDigest::json(&merged).map_err(|_| HostInstallerError::Io)?;
+                mcp_servers.insert("debrief".to_string(), merged);
+                owned_files.push(OwnedInstalledFile { host, path: mcp_path, sha256 });
             }
         } else {
             mcp_servers.insert("debrief".to_string(), registration);
@@ -475,7 +485,8 @@ impl HostInstaller {
         let mut hooks = Self::hooks_object(&root)?;
         let host_events = EmbeddedTemplates::hook_events(host);
         let active_events: HashSet<HookEventName> = host_events.iter().copied().collect();
-        for owned in previous_hooks.iter().filter(|owned| !active_events.contains(&owned.event)) {
+        let current_hook = self.hook_digest(host)?;
+        for owned in previous_hooks.iter().filter(|owned| !active_events.contains(&owned.event) || owned.sha256 != current_hook) {
             let mut entries = Self::event_entries(host, owned.event, &hooks)?;
             entries.retain(|entry| InstallerDigest::json(entry).ok().as_deref() != Some(owned.sha256.as_str()));
             if entries.is_empty() {
@@ -686,6 +697,10 @@ impl HostInstaller {
                 .map(|h| serde_json::json!({"type": h.r#type, "command": h.command, "timeout": h.timeout}))
                 .collect::<Vec<_>>(),
         })
+    }
+
+    fn hook_digest(&self, host: HostSource) -> Result<String, HostInstallerError> {
+        InstallerDigest::json(&Self::hook_entry_json(&EmbeddedTemplates::hook_entry(&self.executable, host))).map_err(|_| HostInstallerError::Io)
     }
 
     fn mcp_registration_json(executable: &Path) -> Value {
@@ -997,6 +1012,52 @@ mod tests {
         assert!(after["keep"].is_object());
         assert!(after.get("debrief").is_none());
 
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn moving_the_executable_rewires_hooks_and_mcp_without_leaving_the_old_path() {
+        let home = temporary_home();
+        let old = PathBuf::from("/Users/example/.local/bin/debrief");
+        let new = PathBuf::from("/opt/homebrew/bin/debrief");
+        let hosts: HashSet<HostSource> = [HostSource::Codex, HostSource::Claude, HostSource::Grok, HostSource::Gemini].into_iter().collect();
+        HostInstaller::new(home.clone(), old.clone(), None).install(&hosts).unwrap();
+        // Claude Code는 등록 항목에 type·env를 덧붙인다. 사용자 수정이 아니다.
+        let claude_json = home.join(".claude.json");
+        let mut root = json_at(&claude_json);
+        root["mcpServers"]["debrief"]["type"] = Value::from("stdio");
+        root["mcpServers"]["debrief"]["env"] = serde_json::json!({});
+        write_json(&root, &claude_json);
+
+        let result = HostInstaller::new(home.clone(), new.clone(), None).install(&hosts).unwrap();
+
+        for file in [".claude.json", ".claude/settings.json", ".codex/hooks.json", ".codex/config.toml", ".grok/hooks/debrief.json", ".grok/config.toml", ".gemini/settings.json"] {
+            let text = fs::read_to_string(home.join(file)).unwrap();
+            assert!(!text.contains(old.to_str().unwrap()), "{file}: {text}");
+            assert!(text.contains(new.to_str().unwrap()), "{file}");
+        }
+        let debrief = json_at(&claude_json)["mcpServers"]["debrief"].clone();
+        assert_eq!(debrief["type"], "stdio", "호스트가 붙인 필드는 남긴다");
+        assert!(result.preserved_modified_files.is_empty(), "{:?}", result.preserved_modified_files);
+        let stop = json_at(&home.join(".claude/settings.json"))["hooks"]["Stop"].as_array().unwrap().len();
+        assert_eq!(stop, 1);
+
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn a_user_pointed_mcp_command_is_not_rewired() {
+        let home = temporary_home();
+        HostInstaller::new(home.clone(), PathBuf::from("/a/debrief"), None).install(&[HostSource::Claude].into_iter().collect()).unwrap();
+        let claude_json = home.join(".claude.json");
+        let mut root = json_at(&claude_json);
+        root["mcpServers"]["debrief"]["args"] = serde_json::json!(["mcp", "--verbose"]);
+        write_json(&root, &claude_json);
+
+        let result = HostInstaller::new(home.clone(), PathBuf::from("/b/debrief"), None).install(&[HostSource::Claude].into_iter().collect()).unwrap();
+
+        assert_eq!(json_at(&claude_json)["mcpServers"]["debrief"]["command"], "/a/debrief");
+        assert_eq!(result.preserved_modified_files, vec![HostInstaller::mcp_ownership_path(HostSource::Claude)]);
         fs::remove_dir_all(&home).ok();
     }
 
