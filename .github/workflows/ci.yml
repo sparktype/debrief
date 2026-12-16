@@ -15,6 +15,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
       - name: Show toolchain
         run: |
           rustc --version
@@ -22,15 +25,15 @@ jobs:
           uname -m
 
       - name: Test
-        run: cargo test --workspace
+        run: cargo test --locked --workspace --all-targets
 
       - name: Clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Release build
-        run: cargo build --release --target aarch64-apple-darwin
+        run: cargo build --locked --release --target aarch64-apple-darwin --package vox --bin vox
 
       - name: Architecture check
         run: |
-          file target/aarch64-apple-darwin/release/debrief
-          lipo -info target/aarch64-apple-darwin/release/debrief || true
+          file target/aarch64-apple-darwin/release/vox
+          lipo -verify_arch arm64 target/aarch64-apple-darwin/release/vox

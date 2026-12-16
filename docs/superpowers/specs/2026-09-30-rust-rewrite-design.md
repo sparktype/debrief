@@ -1,5 +1,7 @@
 # debrief Rust 재작성 — 설계
 
+> 2026-12-09 개정: 이 문서의 Supertonic/ONNX 추론 설계는 Qwen3-TTS(Candle)로, 다시 mlx-audio Python 추론 워커로 대체됐습니다("순수 Rust·Python 없음" 원칙은 추론 워커 한정으로 개정, Candle·WSOLA 제거). `docs/superpowers/specs/2026-12-09-mlx-worker-design.md` 참고. 크레이트 경계·동시성 모델·배포 파이프라인은 유효하고, Homebrew 설치 뒤 `vox init` 단계와 `depends_on "uv"`가 추가됐습니다.
+
 ## 배경과 동기
 
 debrief는 지금 Swift 단일 바이너리(macOS 14+, Apple Silicon 전용)로 구현되어 있다. 0.0.4 배포 과정에서 `launchctl bootstrap`이 macOS Background Task Management(BTM)의 알림 속도 제한에 걸려 EIO로 실패하는 문제를 겪었고, 근본 원인은 BTM(언어와 무관한 시스템 데몬)이었지만 이 사건을 계기로 두 가지를 재점검했다.

@@ -1,0 +1,10 @@
+{
+  "name": "vox",
+  "version": "0.9.0",
+  "description": "Local TTS skills for coding agents. Run vox install for MCP and lifecycle hook wiring.",
+  "author": {
+    "name": "vox contributors"
+  },
+  "license": "MIT",
+  "keywords": ["voice", "tts", "claude", "mcp", "accessibility", "apple-silicon"]
+}

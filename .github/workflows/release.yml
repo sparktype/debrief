@@ -11,17 +11,41 @@ jobs:
   release:
     runs-on: macos-15
     timeout-minutes: 45
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      ARCHIVE: vox-${{ github.ref_name }}-arm64.tar.gz
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Build release binary
-        run: cargo build --release --target aarch64-apple-darwin
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
 
-      - name: Package tarball
-        run: tar -czf debrief-${{ github.ref_name }}-arm64.tar.gz -C target/aarch64-apple-darwin/release debrief
+      - name: Test
+        run: cargo test --locked --workspace --all-targets
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Build release binary
+        run: cargo build --locked --release --target aarch64-apple-darwin --package vox --bin vox
+
+      - name: Verify release binary
+        run: |
+          binary=target/aarch64-apple-darwin/release/vox
+          lipo -verify_arch arm64 "$binary"
+          "$binary" help | grep -Fx "vox ${RELEASE_TAG#v}"
+
+      - name: Package vox and generate SHA-256 checksum
+        run: |
+          COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C target/aarch64-apple-darwin/release vox
+          shasum -a 256 "$ARCHIVE" > "$ARCHIVE.sha256"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: debrief-*.tar.gz
+          name: Vox ${{ github.ref_name }}
+          fail_on_unmatched_files: true
+          files: |
+            ${{ env.ARCHIVE }}
+            ${{ env.ARCHIVE }}.sha256

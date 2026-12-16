@@ -1,0 +1,13 @@
+[package]
+name = "vox"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "vox"
+path = "src/main.rs"
+
+[dependencies]
+libc.workspace = true
+vox-core = { path = "../vox-core" }
+vox-tts = { path = "../vox-tts" }

@@ -1,5 +1,7 @@
 # Chorus MCP Speak Tool Design
 
+> 2026-12-09 개정: 이 문서의 "Node/Python 없음" 항목은 추론 워커 한정으로 완화됐습니다(mlx-audio Python 워커 하나, `vox init`이 준비). Supertonic/ONNX·Candle·WSOLA 언급은 모두 대체됐습니다. `docs/superpowers/specs/2026-12-09-mlx-worker-design.md` 참고.
+
 **Date:** 2026-07-19
 
 **Status:** Approved (with product errata below)

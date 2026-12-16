@@ -1,119 +1,137 @@
-# debrief onboarding
+# vox onboarding
 
-![debrief. Agents pick a line; a local daemon speaks it.](docs/images/banner.png)
+![vox. Agents pick a line; a local daemon speaks it.](docs/images/banner.png)
 
-debrief speaks text prepared by Codex, Claude Code, or Grok. A headless daemon plays the audio. Agents call MCP `speak`. Repair and host wiring can use MCP `install` or the shell install command. The Korean usage guide is [README.md](README.md).
+Vox speaks text prepared by Codex, Claude Code, or Grok on Apple Silicon Macs. The Rust executable runs as a headless `LaunchAgent` daemon and drives a Python inference worker that `vox init` prepares with `uv`. The worker streams 24 kHz audio from **Qwen3-TTS 1.7B CustomVoice** by default and uses **MOSS-TTS-Nano with Bella** for 48 kHz stereo in English listening mode. Agents call MCP `speak`. Repair and host wiring can use MCP `install` or the shell install command. The Korean usage guide is [README.md](README.md).
 
 ## First installation
 
-Version `0.8.4`. Install from Homebrew, then finish setup with `debrief install`:
+Install the executable with Homebrew, prepare the voice runtime, then wire the hosts. Homebrew installs `uv` as a dependency. The first `vox init` takes several minutes and needs about 6 GB of free disk space. It downloads packages from PyPI, models from Hugging Face, and the Bella reference audio from MOSS AI. Set `HF_ENDPOINT` to use a Hugging Face mirror.
 
 ```sh
-brew install sparktype/tap/debrief
-debrief install
-# debrief install --codex --repair
-# debrief install --claude
-# debrief install --grok --repair
+brew install sparktype/tap/vox
+vox init            # runtime and models
+vox install
+# vox install --codex --repair
+# vox install --claude
+# vox install --grok --repair
+# vox install --gemini
 ```
 
-A source build needs the Rust toolchain (`rustup`):
+To install from this checkout, use the Rust toolchain (`rustup`):
 
 ```sh
-git clone https://github.com/sparktype/debrief.git
-cd debrief
-cargo build --release
-env -u HF_HUB_OFFLINE ./target/release/debrief install
+cargo build --release --locked
+./target/release/vox init
+./target/release/vox install
 ```
 
-A Homebrew install is not copied: LaunchAgent, MCP, and hooks run `/opt/homebrew/bin/debrief`. After `brew upgrade sparktype/tap/debrief`, run `debrief restart` (and `debrief install --repair` when the CHANGELOG says so). Coming from 0.8.3 or earlier, run `debrief install --repair` once: it moves `config.json` and the model to `~/.debrief`, rewires hooks and MCP, and removes the old `~/.local/bin/debrief` copy when it matches the install record. A source build copies the executable to `~/.local/bin/debrief`; the CLI commands below then need `~/.local/bin` on `PATH`. The tap still has `Formula/chorus.rb` for tag `v0.0.1`, which builds the previous `chorus` binary.
+A Homebrew install uses `/opt/homebrew/bin/vox` for LaunchAgent, MCP, and hooks. After `brew upgrade sparktype/tap/vox`, run `vox restart` (and `vox install --repair` when the CHANGELOG says so; if `vox doctor` flags `runtime.lock` or `runtime.worker`, run `vox init --repair`). A source build copies the executable to `~/.local/bin/vox`. Add `~/.local/bin` to `PATH` to run the CLI commands below.
 
-After `debrief install`:
+If you already run debrief, follow the [debrief migration steps](README.md#debrief에서-옮기기) before registering Vox with your hosts.
 
-1. Wait for the pinned Supertonic 3 model download and checksum verification.
-2. LaunchAgent starts `debrief daemon` (or run `debrief start`).
-3. Confirm MCP server `debrief` is registered for your host(s).
-4. **Claude Code:** restart the app so `mcp__debrief__speak` and `mcp__debrief__install` appear. Skills: `~/.claude/skills/debrief-{install,speak}`.
-5. **Grok:** run **`/mcps`** so `debrief__speak` and `debrief__install` appear. Skills: `~/.grok/skills/debrief-{install,speak}`. Use `search_tool` / `use_tool` when the host requires it. Side-effect hooks live in `~/.grok/hooks/debrief.json` (skip a stale briefing, fixed notices, a SessionStart `debrief restart` line when the daemon is down). They do not inject the turn-briefing paragraph — Grok discards an allowing hook’s stdout, so the contract stays on the skill and MCP. Outside your home directory, run `/hooks-trust` or those hooks stay debrief mute [on|off|toggle]
-debrief session off|on|list|clear   # mute only the chat whose next prompt arrives within 5 minutes
-debrief companion.
-6. **Codex:** use `debrief install --codex --repair` for Codex only. MCP and hooks live in `$CODEX_HOME/config.toml` and `$CODEX_HOME/hooks.json` (default `~/.codex`); pass the same `CODEX_HOME` to install, doctor and uninstall. Shared skills remain in `~/.agents/skills`. If install or `debrief doctor` says the hook hash is missing, review debrief in `/hooks` (App: Review hooks). A matching hash prints no review line. One Codex profile per user is managed; uninstall using the previous profile before switching. The optional plugin contains skills only; update or disable older plugin copies to avoid duplicate hooks.
+After `vox install`:
+
+1. `vox init` prepares the voice runtime under `~/.vox/runtime/` and downloads the pinned Qwen3 and Nano models under `~/.vox/models/`. If `vox doctor` reports `runtime.*` problems, run `vox init --repair`.
+2. LaunchAgent (`com.vox.tts`) starts `vox daemon` (or run `vox start`).
+3. Confirm MCP server `vox` is registered for your host(s).
+4. **Claude Code:** restart the app so `mcp__vox__speak` and `mcp__vox__install` appear. Skills: `~/.claude/skills/vox-{install,speak}`.
+5. **Grok:** run **`/mcps`** so `vox__speak` and `vox__install` appear. Skills: `~/.grok/skills/vox-{install,speak}`. Use `search_tool` / `use_tool` when the host requires it. Side-effect hooks live in `~/.grok/hooks/vox.json` (skip a stale briefing, fixed notices, a SessionStart `vox restart` line when the daemon is down). They do not inject the turn-briefing paragraph — Grok discards an allowing hook’s stdout, so the contract stays on the skill and MCP. Outside your home directory, run `/hooks-trust` or those hooks stay off.
+6. **Codex:** use `vox install --codex --repair` for Codex only. MCP and hooks live in `$CODEX_HOME/config.toml` and `$CODEX_HOME/hooks.json` (default `~/.codex`); pass the same `CODEX_HOME` to install, doctor, and uninstall. Shared skills remain in `~/.agents/skills` (`vox-install`, `vox-speak`). If install or `vox doctor` says the hook hash is missing, review vox in `/hooks` (App: Review hooks). A matching hash prints no review line. One Codex profile per user is managed; uninstall using the previous profile before switching. The optional plugin (`plugins/vox`) contains skills only; update or disable older plugin copies to avoid duplicate hooks.
 7. At the end of a user-visible turn the agent speaks once via MCP `speak`: what changed, then one next action. Silence only when the turn adds nothing new.
 
 Repair without wiping unrelated host settings:
 
 ```sh
-debrief install --repair
+vox install --repair
 # or, when MCP already works:
-#   Claude: mcp__debrief__install  { "hosts": ["claude"], "repair": true }
-#   Grok:   debrief__install       { "hosts": ["grok"], "repair": true }
+#   Claude: mcp__vox__install  { "hosts": ["claude"], "repair": true }
+#   Grok:   vox__install       { "hosts": ["grok"], "repair": true }
 ```
 
 ## Daily use
 
 ```sh
-debrief status
-debrief mode [normal|focus|quiet|verbose|night]
-debrief mute [on|off|toggle]
-debrief session off|on|list|clear   # mute only the chat that sends the next prompt within 5 minutes
-debrief companion [on|off|toggle]
-debrief skip [--all]
-debrief replay [n]
-debrief doctor
-debrief start
-debrief stop
-debrief restart
+vox status [--line]
+vox mode [normal|focus|quiet|verbose|night]
+vox mute [on|off|toggle]
+vox session off|on|list|clear   # mute only the chat that sends the next prompt within 5 minutes
+vox companion [on|off|toggle]
+vox dnd [on|off|toggle]
+vox mic [on|off|toggle]
+vox english [on|off|toggle|speed <0.7-2.0>]
+vox skip [--all]
+vox replay [n]
+vox allow [id]
+vox deny [id]
+vox doctor
+vox start
+vox stop
+vox restart
 ```
 
 - **Mode** — `normal` (default); `focus` / `quiet` / `night` suppress `priority=subagent`; quiet/night also lower volume ceilings; `verbose` includes subagent speech
 - **Mute** — pause or restore speech
-- **도우미 음성** — `debrief companion` turns companion-lane speech on or off (work lane still plays when mute is off)
+- **Companion voice** — `vox companion` turns companion-lane speech on or off (work lane still plays when mute is off)
 - **skip / replay** — `skip` stops the current utterance (`--all` also clears the queue); submitting a new prompt in Claude, Codex, or Grok automatically drops that session’s earlier companion briefing (decision waits, notices, and other sessions stay); a Grok `StopCancelled` with `user_interrupt` does the same; `replay [n]` replays the last n played utterances (1–10, oldest first; memory only)
 - **Earcons** — short tones before decision, attention, failure, and done notices. Set `"earcons": false` in `config.json` to turn them off; mute silences them too
-- **doctor** — findings, including MCP wiring. The first matching recovery is `debrief install --repair` or `debrief start`
-- **start / stop** — bootstrap an existing LaunchAgent, or disable and bootout it. Stop keeps the binary and the plist
+- **doctor** — diagnostics, including MCP wiring and socket reachability. The first matching recovery is `vox init` (voice runtime not ready), `vox install --repair`, `vox restart`, or `vox start`
+- **start / stop / restart** — bootstrap an existing LaunchAgent, disable and bootout it (keeping the binary and plist), or restart the daemon
 
-Agents call MCP `speak`. Hosts spawn `/opt/homebrew/bin/debrief mcp` (source build: `~/.local/bin/debrief mcp`) after install. `debrief speak` is not a command.
+Agents call MCP `speak`. Hosts spawn `/opt/homebrew/bin/vox mcp` (source build: `~/.local/bin/vox mcp`) after install. `vox speak` is not a command.
 
 ## Configuration
 
-Settings live in one file, `~/.debrief/config.json`; the model is in `~/.debrief/models`. The daemon reloads it on every utterance. Change it with the CLI. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
+Settings live in `~/.vox/config.json`, and the model lives in `~/.vox/models/qwen3-tts-mlx/`. The daemon reloads `config.json` on every utterance. Change it with the CLI. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
 
 ```sh
-debrief mute on
-debrief mode focus
-debrief companion off
+vox mute on
+vox mode focus
+vox companion off
 ```
 
 | Key | Command |
 | --- | --- |
-| `muted` | `debrief mute [on\|off\|toggle]` |
-| `mode` | `debrief mode [normal\|focus\|quiet\|verbose\|night]` |
-| `companionEnabled` | `debrief companion [on\|off\|toggle]` |
+| `muted` | `vox mute [on\|off\|toggle]` |
+| `mode` | `vox mode [normal\|focus\|quiet\|verbose\|night]` |
+| `companionEnabled` | `vox companion [on\|off\|toggle]` |
 
-`volumeCeilings`, `categoryVoices`, and `voiceSpeeds` are stored in the same file. The CLI does not edit those maps. Playback uses the voice on each `speak` call. Companion playback follows the session rotation in `session-voices.json`. Work-lane role voices are the catalog in the README.
+`volumeCeilings`, `categoryVoices`, `voiceSpeeds`, `companionVoice`, `nightWhisper`, `earcons`, `briefingReminder`, `permissionRelay`, and `pronunciations` (defaults: `vox` → `복스`, plus Codex/Grok/MCP) are stored in the same file. Playback uses the voice on each `speak` call. Companion playback follows `companionVoice` if set, otherwise the per-session rotation in `~/Library/Application Support/vox/session-voices.json`. Work-lane role voices follow the catalog in [README.md](README.md).
 
-Host wiring is separate. `debrief install` writes absolute paths. `debrief install --repair` rewrites owned files and leaves a file alone when its digest no longer matches the install manifest.
+Host wiring is separate. `vox install` writes absolute paths. `vox install` (the `--repair` flag is accepted for compatibility; every install is an idempotent repair) rewrites owned files and leaves a file alone when its digest no longer matches the install manifest.
 
 | Host | Where | After install |
 | --- | --- | --- |
-| Claude Code | `~/.claude.json` | `mcpServers.debrief`. Restart Claude. |
+| Claude Code | `~/.claude.json` | `mcpServers.vox`. Restart Claude. |
 | Claude Code | `~/.claude/settings.json` | start-family hooks |
-| Claude Code | `~/.claude/skills/debrief-*` | setup, install, speak |
-| Codex | `~/.codex/config.toml` and `~/.codex/hooks.json` | MCP plus hooks. Trust them in `/hooks` only when the current hash is missing. |
-| Codex | `~/.agents/skills/` | the same three skills |
-| Grok | `~/.grok/config.toml` | `[mcp_servers.debrief]`. Run `/mcps`. |
-| Grok | `~/.grok/hooks/debrief.json` | Side-effect hooks only. No turn-briefing paragraph. `/hooks-trust` outside home. |
-| Grok | `~/.grok/skills/` | the same three skills |
+| Claude Code | `~/.claude/skills/vox-*` | `vox-install`, `vox-speak` |
+| Codex | `~/.codex/config.toml` and `~/.codex/hooks.json` | MCP (`[mcp_servers.vox]`) plus hooks. Trust them in `/hooks` only when the current hash is missing. |
+| Codex | `~/.agents/skills/` | `vox-install`, `vox-speak` |
+| Grok | `~/.grok/config.toml` | `[mcp_servers.vox]`. Run `/mcps`. |
+| Grok | `~/.grok/hooks/vox.json` | Side-effect hooks only. No turn-briefing paragraph. `/hooks-trust` outside home. |
+| Grok | `~/.grok/skills/` | `vox-install`, `vox-speak` |
+| Gemini CLI (opt-in `--gemini`) | `~/.gemini/settings.json` | `mcpServers.vox` (`mcp_vox_speak` / `mcp_vox_install`) plus hooks; shares `~/.agents/skills/` |
 
-Limit a repair to one host with `--claude`, `--codex`, or `--grok`. When MCP already works, call `install` with `{ "hosts": ["claude"], "repair": true }`.
+After a Homebrew upgrade, `vox doctor` tells you to run `vox init --repair` when the embedded runtime lock changed. Without a runtime the daemon waits and hooks ask you to run `vox init` first.
+
+Limit a repair to one host with `--claude`, `--codex`, `--grok`, or `--gemini`. When MCP already works, call `install` with `{ "hosts": ["claude"], "repair": true }`.
 
 ## Agent rules (all hosts)
 
 - Spoken text is the agent’s job. At the end of each user-visible turn, speak once: **what changed**, then the one **next action** or wait.
 - After writing, changing, or analyzing code, the next action names what you must verify yourself (behavior change, deletion, security or data path, an assumption, how to check or undo), so you keep code ownership and cognitive debt stays low. Trivial changes and subagents skip this.
 - **Silence only** if nothing new and no next action. No file lists or checklists.
-- Always pass `voice`, `speed`, and `volume`. Optional: `priority` (`main` default / `subagent`), `lane` (`companion` default / `work`), `emotion` (closed enum: sentence pauses, a softer volume for tired, and a soft cue — relieved laugh, warm breath, tired sigh; speed is never changed), `session` (host session id; keeps the companion voice), `intent` (`decision` only: the user must decide or approve; plays through quiet/night/companion-off, not mute).
+- Only `text` is required (≤ 800 chars). Optional:
+  - `voice`: Qwen3-TTS speakers (`sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu`) or legacy aliases `F1`–`M5`; on `lane=companion` the server uses `companionVoice` if set, else one rotating voice per `session`, so omit it; work lane uses the voice you pass
+  - `emotion`: 10 values (`neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`) — mapped to expressive natural-language Qwen3-TTS `instruct`, inter-sentence pauses, and subtle volume shaping
+  - `tone`: companion lane only, up to 200 characters of natural-language delivery guidance such as `"calm and reassuring"`, combined with `emotion`, `speed`, and `nightWhisper`
+  - `speed`: 0.7–2.0 (default `0.93`) — pacing cue in `instruct`, also passed to the model's `speed` argument
+  - `volume`: 0.0–1.0 (default `0.85`)
+  - `priority`: `main` (default) or `subagent`
+  - `lane`: `companion` (default) or `work`
+  - `session`: host session id; keeps the companion voice
+  - `intent`: `decision` only (`main` only): the user must decide or approve; plays through quiet/night/companion-off, not mute
 - Follow the mode guidance Claude and Codex hooks append (focus: one sentence; quiet: short or silent, tagged `(mic)`, `(dnd)`, or `(dnd, mic)` when a restriction raised quiet; night: decisions only; muted: do not call speak). Grok hooks do not deliver that paragraph. Grok reads `mode`, `muted`, and `reason` (only when the microphone or Do Not Disturb raised the mode) from the speak reply.
-- Companion voice rotates across F1–M5, one voice per session. Pass `session` with the host session id so that chat keeps its voice. Speed ~0.93, volume ~0.85. Work lane keeps the voice you pass. Subagents do not brief the user, but speak once when their work is done: `priority=subagent`, `lane=work`, one fact.
+- Pass `session` with the host session id so that chat keeps its companion voice. Speed ~0.93, volume ~0.85. Work lane keeps the voice you pass. Subagents do not brief the user, but speak once when their work is done: `priority=subagent`, `lane=work`, one fact.
 - Do not put speech JSON or HTML comments in the chat body.
-- Mute, mode, companion, replay, and diagnostics: `debrief mute`, `debrief session off`, `debrief mode`, `debrief companion`, `debrief skip`, `debrief replay`, `debrief doctor`.
+- Mute, mode, companion, replay, and diagnostics: `vox mute`, `vox session off`, `vox mode`, `vox companion`, `vox skip`, `vox replay`, `vox doctor`.

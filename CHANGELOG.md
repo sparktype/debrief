@@ -3,7 +3,37 @@
 이 프로젝트의 주요 변경 사항을 버전별로 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-16
+
+`brew install sparktype/tap/vox`로 설치한 뒤 `vox init`과 `vox install`을 실행합니다. 기존 사용자는 [debrief에서 옮기기](README.md#debrief에서-옮기기)를 따릅니다. 첫 `vox init`은 수 분이 걸리고 디스크 여유 공간 약 6GB가 필요합니다.
+
+### 추가
+- 영어 듣기 모드(`vox english on`)에서 MOSS-TTS-Nano의 여성 음성 Bella를 48 kHz 스테레오로 합성합니다. 출력 장치가 모노면 두 채널을 합칩니다. `vox init`으로 Nano를 준비할 때까지 Qwen을 사용합니다.
+- `vox init`이 Nano 모델과 오디오 코덱, 체크섬을 고정한 Bella 참조 음성을 받습니다. `vox doctor`의 `runtime.english_model`에서 준비 상태를 확인할 수 있습니다.
+- MLX 추론 워커: 합성을 mlx-audio(`worker.py`, 한 줄 JSON 프로토콜, 스트리밍 청크)로 옮겼습니다. Python 금지 원칙은 이 워커에 한해 풀었고 훅·MCP·데몬·큐·재생은 계속 Rust입니다. 설계는 `docs/superpowers/specs/2026-12-09-mlx-worker-design.md`입니다. 같은 머신·96자 첫 문장·각 1~2회 실측에서 Candle F16은 RTF 1.4~1.6(첫 청크 9.5~25초), mlx-audio 8bit는 RTF 0.36(첫 청크 약 0.75초)이었습니다(8bit 대 F16, speed 1.0 대 0.93 등 조건 차이가 있는 비교).
+- `vox init [--repair]`: uv로 `~/.vox/runtime/` venv를 만들고 해시 고정 잠금으로 설치한 뒤 모델을 `~/.vox/models/qwen3-tts-mlx/`에 받고 워커 핸드셰이크까지 합니다. 오류 코드는 `runtime/uv_missing`·`disk_space`·`install_failed`·`model_download_failed`·`handshake_failed`입니다.
+- 모델은 Hugging Face 커밋 `41d3337e8b7f2843a75841595fc14e4b9a7a4b96`으로 고정해 받습니다(`MLX_MODEL_REVISION`, 마커·매니페스트에 기록). 리비전이 다르면 모델을 다시 받습니다.
+- `vox status`의 "모델" 줄은 제거됐습니다. 런타임·모델 상태는 `vox doctor`의 `runtime.*`로 확인합니다.
+- `vox status`에 "음성 런타임" 줄이 생겼고, `status --line`은 데몬 무응답·런타임 미준비면 `vox init 필요`를 냅니다.
+- 런타임이 준비되지 않았으면 `vox install`·MCP `install`이 설치 완료 음성을 건너뛰고 "다음으로 `vox init`을 실행해 주세요."를 알립니다(MCP는 `nextStep`). 파킹한 데몬은 다시 등록하지 않습니다.
+- 데몬은 시작할 때 `worker.py`만 바뀌었으면 내장본으로 다시 씁니다. `vox init --repair`는 워커 확인이 실패하면 venv를 다시 만들고 모델을 강제로 다시 받습니다.
+- doctor는 옛 Candle 모델 디렉터리가 남아 있으면 경로·크기와 지워도 된다는 안내(`[안내] runtime.legacy_model`)만 합니다. 자동으로 지우지 않습니다.
+- `vox install --repair`는 이제 호환용 플래그입니다. 설치는 항상 멱등 수리입니다.
+- `vox doctor`에 `runtime.uv`·`runtime.venv`·`runtime.lock`·`runtime.model`·`runtime.worker` 항목. 내장 잠금이 바뀌면 `vox init --repair`를 안내합니다.
+- 워커 로그 `~/Library/Caches/vox/worker.log`.
+
+### 변경
+- 설치 순서가 `brew install` → `vox init` → `vox install`입니다. Homebrew 포뮬러는 `depends_on "uv"`를 둡니다.
+- `vox install`은 더 이상 모델을 받지 않습니다. 모델 위치는 `~/.vox/models/qwen3-tts-mlx/`이고 기본 저장소는 `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`입니다. 런타임이 없으면 데몬이 `runtime/not_initialized`로 대기하고 훅은 `vox init`을 안내합니다.
+- 프로젝트 이름은 Vox이고 실행 파일과 Homebrew 포뮬러 이름은 `vox`입니다. LaunchAgent, MCP 서버와 스킬 이름도 바뀌었습니다.
+- 기본 음성 엔진은 MLX 기반 Qwen3-TTS 1.7B CustomVoice입니다. MCP `speak`의 `speed`를 모델에 전달하고 감정 10종과 자연어 `tone`을 지원합니다.
+
+### 제거
+- Candle 경로(`QwenEngine`, `qwen_tts`, `candle-*`), Rust 재생 경로의 WSOLA 속도 조절, 첫 청크 분할, 옛 `ModelInstaller`·모델 매니페스트와 doctor `model.*` 항목.
+
+### 알려진 한계
+- 8bit 양자화의 음질은 청취 검토 전입니다(bf16 전환 여부 미정).
+- 실기기에서 워커를 강제 종료한 뒤의 복구 동작은 아직 확인하지 않았습니다.
 
 ### 수정
 - Codex가 `config.toml`을 다시 쓰며 마커를 지우고 키 순서·숫자 표기(`15` → `15.0`)를 바꾸면 `install --repair`가 debrief MCP 경로를 고치지 못하던 문제. 0.8.4에서 이 경우 Codex MCP가 지워진 `~/.local/bin/debrief`를 가리켜 시작되지 않았습니다.
@@ -358,6 +388,7 @@
 - 단일 Swift 실행 파일이 Supertonic 3 모델 설치, 헤드리스 `LaunchAgent`, MCP `speak`/`install`, 호스트별 시작 훅·스킬 배선을 전부 담당합니다.
 - Homebrew 설치: `brew install sparktype/tap/chorus`, 이후 `chorus install` (0.0.2부터 `debrief`로 개명).
 
+[0.9.0]: https://github.com/sparktype/debrief/compare/v0.8.4...v0.9.0
 [0.2.0]: https://github.com/sparktype/debrief/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/sparktype/debrief/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/sparktype/debrief/compare/v0.1.1...v0.1.2

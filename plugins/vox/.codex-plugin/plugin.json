@@ -1,0 +1,35 @@
+{
+  "id": "vox",
+  "name": "vox",
+  "version": "0.9.0",
+  "description": "Local TTS skills for coding agents. Run vox install for MCP and lifecycle hook wiring.",
+  "author": {
+    "name": "vox contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "voice",
+    "tts",
+    "codex",
+    "claude",
+    "accessibility"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "vox",
+    "shortDescription": "Local voice feedback for coding agents",
+    "longDescription": "Speak only explicit text selected by Codex or Claude Code through a local TTS daemon.",
+    "developerName": "vox contributors",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Local TTS",
+      "Agent-selected voice, emotion, tone, speed, and volume"
+    ],
+    "defaultPrompt": [
+      "Run vox install --codex",
+      "Use skill vox-speak at turn end"
+    ],
+    "brandColor": "#6D5BD0",
+    "screenshots": []
+  }
+}

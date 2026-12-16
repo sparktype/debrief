@@ -1,0 +1,9 @@
+[package]
+name = "vox-tts"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+cpal = "0.18.2"
+serde_json.workspace = true
+vox-core = { path = "../vox-core" }

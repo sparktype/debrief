@@ -16,6 +16,7 @@ dist/
 # Local Claude/agent tooling state — not product.
 .claude/
 .claude-plugin/
+!/plugins/vox/.claude-plugin/
 .agents/
 .superpowers/
 .worktrees/

@@ -1,82 +1,85 @@
-# debrief developer guide
+# vox developer guide
 
 ## Product boundary
 
-debrief is a macOS 14+ Apple Silicon TTS service delivered as one Rust executable. Its responsibilities are deliberately narrow:
+vox is a macOS 14+ Apple Silicon TTS service delivered as one Rust executable plus a single Python inference worker (revised 2026-12-09, see `docs/superpowers/specs/2026-12-09-mlx-worker-design.md`). Python is allowed only for that worker (`worker.py`, mlx-audio on MLX); hooks, MCP, the daemon, the queue, and playback stay Rust. Its responsibilities are deliberately narrow:
 
-1. install and verify the pinned Supertonic 3 model;
-2. install the executable, LaunchAgent, host MCP registration, skills (`install` / `speak`), and lifecycle hooks;
+1. prepare the voice runtime and model with `vox init` (a uv-managed venv in `~/.vox/runtime/`, the **Qwen3-TTS 1.7B CustomVoice** MLX model in `~/.vox/models/qwen3-tts-mlx/`); `vox install` no longer downloads the model;
+2. install the executable, LaunchAgent (`com.vox.tts`), host MCP registration, skills (`vox-install` / `vox-speak`), and lifecycle hooks;
 3. accept agent MCP tools:
-   - **`speak`**: `text`, `voice`, `speed`, `volume`; optional `priority`, `lane` (`companion`|`work`), `emotion`, `session`;
+   - **`speak`**: `text`; optional `voice` (Qwen3-TTS speakers `sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu` or legacy aliases `F1`–`M5`; `companionVoice`/session voice on `companion`), `emotion` (10 values: `neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`), `tone` (companion lane, up to 200 characters of natural-language delivery guidance), `speed` (default `0.93`, 0.7–2.0), `volume` (default `0.85`, 0.0–1.0), `priority`, `lane` (`companion`|`work`), `session`, `intent` (`decision`);
    - **`install`**: optional `hosts`, optional `repair` (default `true`);
-4. synthesize with the local ONNX Runtime backend (`ort` crate) and play audio (`cpal`);
-5. expose diagnostics through `debrief status` and `debrief doctor` (`last-error.json`).
+4. synthesize locally with `MlxBackend`, which drives the worker over one-line JSON on stdin/stdout (default model `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, constant `MLX_MODEL_REPO`; one request per sentence, streamed 24 kHz chunks, `speed` passed to the model) and play audio (`cpal`). The Candle path (`QwenEngine`, `qwen_tts`, `candle-*`), WSOLA, and first-chunk splitting are removed;
+5. expose diagnostics through `vox status` and `vox doctor` (`last-error.json`, `latency.jsonl`).
 
-The coding agent owns summarization and selects spoken text and voice parameters.
+The coding agent owns summarization and selects spoken text and voice/emotion/tone/speed parameters.
 
 ## Source layout
 
 ```text
-Cargo.toml                      workspace: debrief-core, debrief-tts, debrief
+Cargo.toml                      workspace: vox-core, vox-tts, vox
 crates/
-├── debrief/
-│   └── src/main.rs             CLI entry point: parses DebriefCommand, routes to debrief-core
-├── debrief-core/
+├── vox/
+│   └── src/main.rs             CLI entry point: parses VoxCommand, routes to vox-core
+├── vox-core/
 │   └── src/
 │       ├── resident_service.rs      pid + socket + daemon lifecycle
-│       ├── debrief_daemon.rs        speech accept loop over Unix socket
+│       ├── vox_daemon.rs            speech accept loop over Unix socket
 │       ├── speech_envelope.rs       internal wire model and validation
-│       ├── speech_request.rs        envelope + SpeechPriority + lane + emotion
+│       ├── speech_request.rs        envelope + SpeechPriority + lane + emotion + tone
 │       ├── speech_lane.rs           companion | work
-│       ├── speech_emotion.rs        closed emotion enum + EmotionProsody bias
+│       ├── speech_emotion.rs        10-value emotion enum + EmotionProsody / Qwen3 instruct mapping
+│       ├── voice_catalog.rs         Qwen3-TTS speaker names + legacy F1–M5 alias mapping
 │       ├── mcp_server.rs            stdio JSON-RPC MCP (tools: speak, install)
 │       ├── mcp_speak_tool.rs        speak arg parse + UDS submit
 │       ├── mcp_install_tool.rs      install/repair via RuntimeInstaller
-│       ├── mcp_toml_config.rs       Codex/Grok TOML MCP ownership markers
-│       ├── hook_adapter.rs          Codex and Claude event adaptation
+│       ├── mcp_toml_config.rs       Codex/Grok TOML MCP ownership markers (# BEGIN vox-mcp)
+│       ├── hook_adapter.rs          Codex, Claude, Grok, Gemini event adaptation
 │       ├── mode_policy.rs           mute / companion_enabled / subagent suppress / volume ceiling
 │       ├── speech_queue.rs          bounded serialized speech queue
 │       ├── unix_socket.rs           local resident transport
-│       ├── model_installer.rs       pinned download, checksum, and atomic swap
+│       ├── runtime_init.rs          `vox init`: uv venv, hash-locked install, model download, worker handshake
 │       ├── runtime_installer.rs     executable and LaunchAgent lifecycle
 │       ├── embedded_templates.rs    hooks, skills (Claude/Codex + Grok variants)
 │       ├── host_installer.rs        safe hook/skill/MCP merge/uninstall
-│       └── diagnostics.rs           status, doctor findings, last-error
-└── debrief-tts/
+│       ├── pronunciation.rs         default & custom pronunciation dictionary (vox → 복스, etc.)
+│       └── diagnostics.rs           status, doctor findings, last-error, latency log
+└── vox-tts/
+    ├── runtime/                     worker.py, requirements.in, requirements.lock (embedded into the binary)
     └── src/
-        ├── supertonic_engine.rs     local ONNX TTS backend (`ort` crate)
-        ├── supertonic_tensor.rs     text chunking, tensor padding/mask/concat
-        └── audio_player.rs          cpal playback driver
+        ├── mlx_backend.rs           MlxBackend: worker lifecycle, per-sentence requests, cancel, restart backoff
+        └── audio_player.rs          cpal 24 kHz playback driver
 docs/archive/                 superseded Python-era designs (not product truth)
 .github/workflows/ci.yml      macos-15 cargo test + clippy + release build
-.github/workflows/release.yml tag push (v*) builds a release tarball
+.github/workflows/release.yml tag push (v*) runs tests/clippy, builds a release tarball + SHA-256 checksum
 ```
 
-The pre-rewrite Swift sources (`Sources/`, `SwiftTests/`, `Package.swift`) have been removed; recover them from git history if needed.
+The pre-rewrite Swift sources (`Sources/`, `SwiftTests/`, `Package.swift`) and the previous Supertonic 3 / ONNX Runtime (`ort`) backend have been removed.
 
 ## Process model
 
 ```text
-debrief install
-        │ Homebrew: wires /opt/homebrew/bin/debrief (no copy) · source build: copies ~/.local/bin/debrief
+vox install
+        │ Homebrew: wires /opt/homebrew/bin/vox (no copy) · source build: copies ~/.local/bin/vox
         ▼
-LaunchAgent (com.debrief.tts, gui/<uid>, KeepAlive)
+LaunchAgent (com.vox.tts, gui/<uid>, KeepAlive)
         │ ProgramArguments: [<executable>, "daemon"]
         ▼
-debrief daemon
+vox daemon
         └── ResidentService
-              ├── pid file
-              ├── Unix socket server
-              ├── DebriefDaemon + SpeechQueue
-              ├── SupertonicEngine
-              └── AudioPlayer
+              ├── pid file (~/Library/Caches/vox/daemon.pid)
+              ├── Unix socket server (~/Library/Application Support/vox/vox.sock)
+              ├── VoxDaemon + SpeechQueue (sentence-level pipelined synthesis & playback)
+              ├── MlxBackend → Python worker (mlx-audio, Qwen3-TTS 1.7B CustomVoice, streamed chunks)
+              └── AudioPlayer (cpal, 24 kHz)
 
-debrief mute | mode | companion | status | doctor | start | stop
+vox init [--repair] (runtime + model, run once before install)
+vox mute | mode | companion | session | dnd | mic | english | skip | replay | allow | deny | status | doctor | start | stop | restart
 
-Codex / Claude / Grok
+Codex / Claude / Grok / Gemini
   │ spawn: <executable> mcp   (stdio MCP)
   ▼
-debrief mcp
+vox mcp
   ├── tools/call speak   → validate → UDS → ResidentService
   └── tools/call install → RuntimeInstaller (same as CLI install)
 ```
@@ -85,65 +88,80 @@ debrief mcp
 
 | Host | Settings / MCP | Skills | Hooks |
 | --- | --- | --- | --- |
-| Codex | `~/.codex/config.toml` → `[mcp_servers.debrief]` | `~/.agents/skills/debrief-*` | start-family in `~/.codex/hooks.json` |
-| Claude | `~/.claude.json` → `mcpServers["debrief"]` | `~/.claude/skills/debrief-*` | start-family in `~/.claude/settings.json` |
-| Grok | `~/.grok/config.toml` → `[mcp_servers.debrief]` | `~/.grok/skills/debrief-*` | `~/.grok/hooks/debrief.json`, ten side-effect events. UserPromptSubmit stdout, including `additionalContext`, is discarded, so the briefing contract stays in skills and MCP. SessionStart may set `systemMessage` when the daemon is down. |
+| Codex | `~/.codex/config.toml` → `[mcp_servers.vox]` | `~/.agents/skills/vox-*` | start-family + lifecycle in `~/.codex/hooks.json` |
+| Claude | `~/.claude.json` → `mcpServers["vox"]` | `~/.claude/skills/vox-*` | start-family + lifecycle in `~/.claude/settings.json` |
+| Grok | `~/.grok/config.toml` → `[mcp_servers.vox]` | `~/.grok/skills/vox-*` | `~/.grok/hooks/vox.json`, ten side-effect events. UserPromptSubmit stdout, including `additionalContext`, is discarded, so the briefing contract stays in skills and MCP. SessionStart may set `systemMessage` when the daemon is down. |
+| Gemini CLI (opt-in `--gemini`) | `~/.gemini/settings.json` → `mcpServers["vox"]` | shared `~/.agents/skills/vox-*` (no separate copy) | `~/.gemini/settings.json` (`SessionStart`, `BeforeAgent`, `AfterAgent`, `Notification` (`ToolPermission`), `SessionEnd`, `PreCompress`; millisecond timeouts) |
 
-Skills installed for every host: **`debrief-install`**, **`debrief-speak`**. The retired `debrief-setup` is removed on install/repair only when the manifest owns it and its content is unchanged (`EmbeddedTemplates::RETIRED_SKILL_NAMES`). Grok skill bodies use Grok tool names (`debrief__speak` / `debrief__install`) and `/mcps`.
+Skills installed for every host: **`vox-install`**, **`vox-speak`**. Grok skill bodies use Grok tool names (`vox__speak` / `vox__install`) and `/mcps`.
 
-Claude Code reads user-scope MCP servers from `~/.claude.json` only — `mcpServers` in `~/.claude/settings.json` is ignored. `HostInstaller` strips a legacy debrief entry from `settings.json` on every install/repair and writes the registration to `~/.claude.json` instead.
+Claude Code reads user-scope MCP servers from `~/.claude.json` only — `mcpServers` in `~/.claude/settings.json` is ignored. `HostInstaller` writes the registration to `~/.claude.json` and removes legacy entries from `settings.json` on install/repair.
 
-MCP registration points at the executable (`executable_url_for`: `/opt/homebrew/bin/debrief` when running from the Homebrew Cellar, else `~/.local/bin/debrief`) with `args: ["mcp"]`. When the path changes, a JSON entry whose `command`/`args` still match the recorded registration gets only those two keys rewritten (host-added `type`/`env` stay), and previously owned hook entries that differ from the current entry are removed. TOML hosts use ownership markers `# BEGIN debrief-mcp` / `# END debrief-mcp`. `tool_timeout_sec = 120` (install may run longer than speak).
+MCP registration points at the executable (`executable_url_for`: `/opt/homebrew/bin/vox` when running from the Homebrew Cellar, else `~/.local/bin/vox`) with `args: ["mcp"]`. When the path changes, a JSON entry whose `command`/`args` still match the recorded registration gets only those two keys rewritten (host-added `type`/`env` stay), and previously owned hook entries that differ from the current entry are removed. TOML hosts use ownership markers `# BEGIN vox-mcp` / `# END vox-mcp`. `tool_timeout_sec = 120` (install may run longer than speak).
 
 ## Speech contract (MCP `speak`)
 
 | Field | Constraints |
 | --- | --- |
-| text | non-empty, ≤ 800 chars |
-| voice | F1…F5, M1…M5 |
-| speed | 0.7–2.0 finite |
-| volume | 0.0–1.0 finite |
+| text | required: non-empty, ≤ 800 chars |
+| voice | optional: Qwen3-TTS speakers (`sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu`) or legacy aliases `F1`…`M5`; on `lane=companion`, uses `companionVoice` if set, else the rotating voice for `session` |
+| emotion | optional: 10 rich values (`neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`; default `neutral`); mapped to expressive natural-language Qwen3-TTS `instruct`, inter-sentence pauses, and subtle volume shaping |
+| tone | optional for the companion lane, up to 200 characters of natural-language tone/delivery style instruction from the agent (e.g., `"따뜻하고 경쾌하게"`, `"calm and reassuring"`), combined with `emotion`, `speed`, and `nightWhisper` into Qwen3-TTS `instruct` |
+| speed | optional: 0.7–2.0 finite (default `0.93`); pacing cue in `instruct` plus passed to the model's `speed` argument (no Rust-side time-stretching) |
+| volume | optional: 0.0–1.0 finite (default `0.85`) |
 | priority | optional: `main` (default) or `subagent` |
 | lane | optional: `companion` (default) or `work` |
-| emotion | optional: `neutral` · `warm` · `focused` · `concerned` · `relieved` · `tired` (default `neutral`); keeps the requested speed; sets volume (tired ×0.75, concerned ×1.05), sentence pauses (focused 0.1s … tired 1.1s), and a Supertonic expression tag (relieved `<laugh>`, warm `<breath>`, tired `<sigh>`). Agent `<` `>` are stripped |
 | session | optional: host session id; keeps the companion voice |
+| intent | optional: `decision` only (`main` priority only); user must decide or approve before work continues; plays with a chime through `quiet`, `night`, and `companionEnabled=false` (still silenced by `mute`) |
 
 No HTML comments or speech JSON in the chat body. Each user-visible turn is one spoken line: what changed, then one next action. After code work the next action names what the user must verify to keep code ownership (cognitive-debt reduction); wording only, not enforced in code. Silence only if nothing new and no next action. The agent writes the line. The speak reply is `{"ok":true,"mode":...}` plus `muted` when muted and `reason` only when microphone or Do Not Disturb raised the effective mode. Internal `SpeechEnvelope` validation backs UDS frames after MCP parse.
 
 Policy (`ModePolicy::admit`):
 
 - **mute** rejects all speech
-- **`companion_enabled == false`** (`debrief companion off`) rejects `lane=companion`; work lane still plays
+- **`companion_enabled == false`** (`vox companion off`) rejects `lane=companion`; work lane still plays
 - **focus / quiet / night** reject `priority=subagent`
 - **quiet / night** apply volume ceilings (0.45 / 0.20)
 - **work** lane forces neutral emotion for prosody
 
-`SpeechRequest.priority` / `lane` / `emotion` are request fields (not host hook event names).
+`SpeechRequest.priority` / `lane` / `emotion` / `tone` are request fields (not host hook event names).
 
 Host tool display names:
 
 | Host | speak | install |
 | --- | --- | --- |
-| Claude Code | `mcp__debrief__speak` | `mcp__debrief__install` |
-| Grok | `debrief__speak` | `debrief__install` |
-| Codex | `speak` | `install` |
+| Claude Code | `mcp__vox__speak` | `mcp__vox__install` |
+| Grok | `vox__speak` | `vox__install` |
+| Codex | `speak` (server `vox`) | `install` (server `vox`) |
+| Gemini CLI | `mcp_vox_speak` | `mcp_vox_install` |
 
 ## MCP tool `install`
 
 | Field | Constraints |
 | --- | --- |
-| hosts | optional array of `codex` / `claude` / `grok` (omit = all) |
+| hosts | optional array of `codex` / `claude` / `grok` / `gemini` (omit = default hosts) |
 | repair | optional boolean (default `true`) |
 
-Uses the MCP process executable as the source binary for `RuntimeInstaller` (same path as CLI `debrief install`). Prefer shell install for first-time model download if the host tool timeout is short.
+Uses the MCP process executable as the source binary for `RuntimeInstaller` (same path as CLI `vox install`). The model comes from `vox init`, not `install`.
 
-## Runtime lifecycle
+## Runtime lifecycle & disk layout
 
-`debrief install` first moves a legacy `~/Library/Application Support/debrief/config.json` and `models/` to `~/.debrief/` when the new path is empty. A source build then copies the executable to `~/.local/bin/debrief` (atomic write via `renameatx_np`, mode 0755; a directory at that path is refused). A Homebrew install neither copies nor chmods the brew link; uninstall never removes it, and install removes a previous `~/.local/bin/debrief` copy whose digest matches the manifest. The agent restarts when the executable digest differs from the last install record. Install then puts the pinned model in `~/.debrief/models`, host MCP, skills, Claude/Codex/Grok hooks, and LaunchAgent `com.debrief.tts`. A successful install then asks the daemon to speak one work-lane confirmation. If the daemon or audio is unavailable, install still exits 0 and records `install/chime_unavailable`. Bootstrap is `enable`, `bootout`, `bootstrap`, with one retry. Owned-file digests prevent uninstall from removing a binary whose contents differ from the manifest.
+`vox init` (spec 2026-12-09) prepares the runtime and model: check `uv` (`runtime/uv_missing`), check about 5 GB free (`runtime/disk_space`), `uv python install 3.12` and a venv, `uv pip sync --require-hashes` from the hash-locked `requirements.lock` (`runtime/install_failed`), write `worker.py` / lock / `runtime.json`, download the model with resume (`runtime/model_download_failed`), and handshake with `worker.py serve` waiting for `ready` (`runtime/handshake_failed`). It is idempotent: a plain run fixes whatever drifted and always handshakes; `--repair` additionally rebuilds the venv and force-downloads the model (`--force`) when the handshake fails. The model is pinned to revision `41d3337e8b7f2843a75841595fc14e4b9a7a4b96`. On success it restarts the daemon if the LaunchAgent exists and clears parking errors; a daemon that starts normally clears them too. The first run takes minutes and several GB and needs PyPI and Hugging Face access (`HF_ENDPOINT` mirror, or a proxy). `vox doctor` reports `runtime.uv|venv|lock|model|worker`; after an upgrade that changes the embedded lock it points to `vox init --repair`. Without a runtime the daemon parks with `runtime/not_initialized` and hooks tell the user to run `vox init` first.
 
-`debrief start` bootstraps the existing plist and does not rewrite it. A live pid prints `이미 실행 중입니다.` and does not bootout. `debrief stop` disables and bootouts the job, keeps the plist and the binary, and prints `서비스를 중지했습니다.` `debrief daemon` parks until SIGTERM or SIGINT. A second live daemon exits 0. A missing model records `last-error.json`, skips the socket, and stays running so KeepAlive does not spin.
+`vox install` prepares `~/.vox`. A source build copies the executable to `~/.local/bin/vox` (atomic write via `renameatx_np`, mode 0755; a directory at that path is refused). A Homebrew install neither copies nor chmods the brew link; uninstall never removes it, and install removes a previous `~/.local/bin/vox` copy whose digest matches the manifest. The agent restarts when the executable digest differs from the last install record. Install then writes host MCP, skills, Claude/Codex/Grok(/Gemini) hooks, and LaunchAgent `com.vox.tts`. A successful install then asks the daemon to speak one work-lane confirmation. If the daemon or audio is unavailable, install still exits 0 and records `install/chime_unavailable`. If the voice runtime is not ready, install skips the confirmation, records nothing, and prints the next step (`vox init`); MCP `install` returns it as `nextStep`. Install is always an idempotent repair, so `--repair` is accepted for compatibility only, and install never re-bootstraps a daemon parked with `runtime/not_initialized`. Bootstrap is `enable`, `bootout`, `bootstrap`, with one retry. Owned-file digests prevent uninstall from removing a binary whose contents differ from the manifest.
 
-Synthesis/playback failures and queue rejections write `~/Library/Caches/debrief/last-error.json`. `debrief doctor` prints them.
+Runtime files:
+
+- `~/.vox/config.json` (a direct CLI invocation with `VOX_HOME` uses `$VOX_HOME/.vox/config.json`)
+- `~/.vox/runtime/{venv/,worker.py,requirements.lock,runtime.json}`
+- `~/.vox/models/qwen3-tts-mlx/`
+- `~/Library/Application Support/vox/{vox.sock,install-manifest.json,session-voices.json,session-state.json,session-mutes.json,permissions/}`
+- `~/Library/Caches/vox/{daemon.pid,last-error.json,latency.jsonl,worker.log}`
+- `~/Library/LaunchAgents/com.vox.tts.plist`
+
+`vox start` bootstraps the existing plist and does not rewrite it. A live pid prints `이미 실행 중입니다.` and does not bootout. `vox stop` disables and bootouts the job, keeps the plist and the binary, and prints `서비스를 중지했습니다.` `vox daemon` parks until SIGTERM or SIGINT. A second live daemon exits 0. A missing runtime or model records `last-error.json`, skips the socket, and stays running so KeepAlive does not spin.
+
+Synthesis/playback failures and queue rejections write `~/Library/Caches/vox/last-error.json`. `vox doctor` prints them.
 
 ## Build and verification
 
@@ -153,21 +171,21 @@ cargo clippy --workspace --all-targets
 cargo build --release
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs `cargo test --workspace`, `cargo clippy -- -D warnings`, and `cargo build --release --target aarch64-apple-darwin` on `macos-15`, then checks that the binary is arm64. A tag push matching `v*` triggers `.github/workflows/release.yml`, which builds the same release binary, packages it as a tarball, and publishes a GitHub Release.
+GitHub Actions runs workspace tests and Clippy with `--locked` on `macos-15`, builds the `vox` executable for `aarch64-apple-darwin`, and verifies its architecture. A tag push matching `v*` also checks that `vox help` reports the tagged version, then publishes `vox-<tag>-arm64.tar.gz` and its SHA-256 checksum to GitHub Releases.
 
-The repository is [github.com/sparktype/debrief](https://github.com/sparktype/debrief). `DebriefVersion::CURRENT` is `0.8.4` (reads the workspace `Cargo.toml` version via `env!("CARGO_PKG_VERSION")`), tag `v0.8.4`. The tap formula is `sparktype/tap/debrief` (`class Debrief`, installs a prebuilt release tarball — no source build or Rust toolchain required on the user's machine). Install with `brew install sparktype/tap/debrief`, then `debrief install`. `Formula/chorus.rb` remains on the tap for tag `v0.0.1` and builds the previous `chorus` binary.
+`VoxVersion::CURRENT` reads `0.9.0` from the workspace through `CARGO_PKG_VERSION`. The release tag for this version is `v0.9.0`. The `sparktype/tap/vox` formula installs the prebuilt executable and declares `uv` as a dependency. Users finish setup with `vox init` and then `vox install`.
 
-Release verification should also inspect architecture (`arm64`) and run install + offline speech smoke tests from a clean temporary home when models are available (`DEBRIEF_TEST_MODEL_DIR` for the real-model smoke test).
+Inspect the release binary with `file target/aarch64-apple-darwin/release/vox`. Worker tests run without a model: `VOX_WORKER_FAKE=1` makes `worker.py` emit deterministic sine chunks (ready immediately). End-to-end synthesis needs a real `vox init` on an Apple Silicon Mac. `VOX_TEST_MODEL_DIR` belonged to the removed Candle smoke test.
 
 ## Change rules
 
 - Add a focused failing test before behavior changes.
-- Run impact analysis before editing an existing symbol (`graft` when available).
-- Keep each host’s hook set exact. Claude and Codex keep start-family plus their host-only events. Grok’s owned file is `GROK_HOOK_EVENTS` (side effects only; do not put the turn-briefing paragraph there). Skills are `install` + `speak` (Grok via `grok_skills`; retired names in `RETIRED_SKILL_NAMES`). MCP tools are `speak` + `install`.
+- Check callers and downstream impact before editing an existing symbol (use an impact-analysis or code-graph tool when available, or search references across the workspace).
+- Keep each host’s hook set exact. Claude and Codex keep start-family plus their host-only events. Grok’s owned file is `GROK_HOOK_EVENTS` (side effects only; do not put the turn-briefing paragraph there). Skills are `vox-install` + `vox-speak` (Grok via `grok_skills`). MCP tools are `speak` + `install`.
 - Codex hook trust (`codex_trust.rs`) hashes the normalized command identity the way Codex main did in 2026-10, including `async: false`. SessionEnd and Interrupt clamp timeout to 1–3. Look up the current group and handler index only. Do not recommend `--dangerously-bypass-hook-trust`.
 - Do not persist hook payload text or synthesized audio.
 - Preserve unrelated host settings and modified installed files.
-- Do not reintroduce Python, Node, HTTP TTS servers, STT, or HTML speech envelopes.
+- Python is allowed only as the single inference worker (`worker.py`). Do not add Python to hooks, MCP, or wrappers, and do not reintroduce Node, ONNX Runtime / Supertonic 3, Candle / `qwen_tts`, WSOLA, HTTP TTS servers, STT, or HTML speech envelopes.
 - Run `cargo test --workspace`, `cargo clippy --workspace --all-targets`, and the release build before claiming completion.
 
 ## Active specs
@@ -179,7 +197,8 @@ Release verification should also inspect architecture (`arm64`) and run install 
 | `docs/superpowers/specs/2026-09-29-daemon-single-binary-design.md` | Headless daemon and CLI controls (implemented; body still says chorus) |
 | `docs/superpowers/specs/2026-07-19-mcp-speak-tool-design.md` | MCP speak + install + Grok (see errata for product truth) |
 | `docs/superpowers/specs/2026-07-22-reflective-companion-design.md` | Lane, emotion, 도우미 음성 (attitude/timing superseded 2026-09-29 by the turn briefing) |
-| `docs/superpowers/specs/2026-09-30-rust-rewrite-design.md` | Rust rewrite: crate boundaries, synchronous concurrency model, native-tls pin, deployment pipeline |
+| `docs/superpowers/specs/2026-09-30-rust-rewrite-design.md` | Rust rewrite: crate boundaries, synchronous concurrency model, native-tls pin, deployment pipeline (Supertonic/ONNX parts superseded) |
+| `docs/superpowers/specs/2026-12-09-mlx-worker-design.md` | MLX inference worker, `vox init`, worker protocol, Candle removal (revision 1) |
 
 Older material lives under `docs/archive/` and is not product truth.
 
@@ -187,11 +206,11 @@ Older material lives under `docs/archive/` and is not product truth.
 
 `CodexPaths` is the shared config-path source. CLI and the live MCP install runner resolve `CODEX_HOME` at the process boundary, then inject it into installers and diagnostics. Default constructors use the supplied home so test fixtures never inherit an unrelated real Codex profile. Shared skills stay in `~/.agents/skills`.
 
-`EmbeddedTemplates` owns install/speak skill content. Regenerate the optional skills-only plugin with:
+`EmbeddedTemplates` owns `vox-install`/`vox-speak` skill content. Regenerate the optional skills-only plugin (`plugins/vox`) with:
 
 ```sh
-cargo run -p debrief-core --example export_plugin_skills
-cargo test -p debrief-core --test codex_paths_contract
+cargo run -p vox-core --example export_plugin_skills
+cargo test -p vox-core --test codex_paths_contract
 ```
 
-The parity test rejects stale skill copies, retired setup skills and duplicate plugin lifecycle hooks. Plugin installation alone does not register MCP or lifecycle hooks; run `debrief install` with explicit host flags. Codex trust approval stays in `/hooks` (App: Review hooks). The trust hash probe tracks the October 2026 format and is advisory, not a replacement for Codex's own review.
+The parity test rejects stale skill copies, retired setup skills, and duplicate plugin lifecycle hooks. Plugin installation alone does not register MCP or lifecycle hooks; run `vox install` with explicit host flags. Codex trust approval stays in `/hooks` (App: Review hooks). The trust hash probe tracks the October 2026 format and is advisory, not a replacement for Codex's own review.
