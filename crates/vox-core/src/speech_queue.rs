@@ -656,7 +656,7 @@ mod tests {
 
     #[test]
     fn merged_subagent_clears_session_resets_emotion_and_refreshes_timestamp() {
-        let queue = SpeechQueue::new(8, Duration::ZERO).with_max_wait(Duration::from_millis(120));
+        let queue = SpeechQueue::new(8, Duration::ZERO);
         let first = SpeechRequest {
             session: Some("session-a".to_string()),
             emotion: SpeechEmotion::Concerned,
@@ -669,17 +669,28 @@ mod tests {
             tone: Some("따뜻하게".to_string()),
             ..request(SpeechPriority::Subagent, "second")
         };
-        assert_eq!(queue.enqueue(first), QueueDecision::Accepted);
-        std::thread::sleep(Duration::from_millis(70));
-        assert_eq!(queue.enqueue(second), QueueDecision::Accepted);
-        std::thread::sleep(Duration::from_millis(70));
+        let first_at = Instant::now();
+        let second_at = first_at + Duration::from_secs(1);
+        let mut state = queue.state.lock().unwrap();
+        assert_eq!(
+            queue.insert(&mut state, first, first_at),
+            QueueDecision::Accepted
+        );
+        assert_eq!(
+            queue.insert(&mut state, second, second_at),
+            QueueDecision::Accepted
+        );
 
-        // 첫 항목 기준으로는 140ms(>120ms)가 지났지만, 합쳐질 때 시각이 갱신되어 만료되지 않는다.
-        let merged = queue.next();
-        assert_eq!(merged.envelope.text, "서브에이전트 작업 2개가 끝났습니다.");
-        assert_eq!(merged.session, None);
-        assert_eq!(merged.emotion, SpeechEmotion::Neutral);
-        assert_eq!(merged.tone, None);
+        assert_eq!(state.pending.len(), 1);
+        let merged = state.pending.front().unwrap();
+        assert_eq!(merged.enqueued_at, second_at);
+        assert_eq!(
+            merged.request.envelope.text,
+            "서브에이전트 작업 2개가 끝났습니다."
+        );
+        assert_eq!(merged.request.session, None);
+        assert_eq!(merged.request.emotion, SpeechEmotion::Neutral);
+        assert_eq!(merged.request.tone, None);
     }
 
     #[test]
