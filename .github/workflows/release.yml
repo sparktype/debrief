@@ -33,7 +33,7 @@ jobs:
       - name: Verify release binary
         run: |
           binary=target/aarch64-apple-darwin/release/vox
-          lipo -verify_arch arm64 "$binary"
+          lipo "$binary" -verify_arch arm64
           "$binary" help | grep -Fx "vox ${RELEASE_TAG#v}"
 
       - name: Package vox and generate SHA-256 checksum

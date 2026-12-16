@@ -36,4 +36,4 @@ jobs:
       - name: Architecture check
         run: |
           file target/aarch64-apple-darwin/release/vox
-          lipo -verify_arch arm64 target/aarch64-apple-darwin/release/vox
+          lipo target/aarch64-apple-darwin/release/vox -verify_arch arm64
