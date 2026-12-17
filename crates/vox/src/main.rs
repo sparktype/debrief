@@ -506,8 +506,11 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
         VoxCommand::Ui => {
             let reachable =
                 UnixSocketClient::new(VoxPaths::for_home(home).socket_url).is_reachable();
-            let status = live_diagnostics(home).status_line(reachable);
-            ui::run(home, status, request_voice_preview)
+            ui::run(
+                home,
+                || live_diagnostics(home).status_line(reachable),
+                request_voice_preview,
+            )
         }
         VoxCommand::Daemon => unreachable!("handled in main() before run_command"),
     }

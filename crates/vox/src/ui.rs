@@ -11,7 +11,8 @@ use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 use vox_core::configuration::BriefingSetting;
 use vox_core::{
-    ConfigurationCommands, VoxCommand, VoxConfiguration, VoxMode, VoxPaths, VoxVersion,
+    ConfigurationCommandError, ConfigurationCommands, VoxCommand, VoxConfiguration, VoxMode,
+    VoxPaths, VoxVersion,
 };
 
 const MODES: [VoxMode; 5] = [
@@ -22,6 +23,8 @@ const MODES: [VoxMode; 5] = [
     VoxMode::Night,
 ];
 const SAVE_FAILED: &str = "설정을 저장하지 못했습니다. vox doctor로 확인해 주세요.";
+const CORRUPT: &str =
+    "설정 파일을 읽지 못했습니다. ~/.vox/config.json의 JSON 형식을 확인해 주세요.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -92,10 +95,12 @@ pub struct QuickSettings {
 
 impl QuickSettings {
     pub fn load(home: &Path) -> Self {
+        // 깨진 파일을 기본값으로 조용히 보여 주지 않도록 엄격하게 읽는다.
+        let loaded = VoxConfiguration::load_strict(&VoxPaths::for_home(home).config_url);
         Self {
             selected: 0,
-            config: VoxConfiguration::load(&VoxPaths::for_home(home).config_url),
-            message: None,
+            message: loaded.is_err().then(|| CORRUPT.to_string()),
+            config: loaded.unwrap_or_default(),
             home: home.to_path_buf(),
         }
     }
@@ -173,6 +178,9 @@ impl QuickSettings {
                 self.config = config;
                 self.message = None;
             }
+            Err(ConfigurationCommandError::CorruptConfig(_)) => {
+                self.message = Some(CORRUPT.to_string())
+            }
             Err(_) => self.message = Some(SAVE_FAILED.to_string()),
         }
     }
@@ -188,7 +196,8 @@ fn step(at: usize, len: usize, forward: bool) -> usize {
 
 pub type Preview = fn(&Path, String) -> Result<(), &'static str>;
 
-pub fn run(home: &Path, status: String, preview: Preview) -> i32 {
+/// `status`는 그릴 때마다 불러 설정을 바꾼 뒤에도 위 박스가 맞게 한다.
+pub fn run(home: &Path, status: impl Fn() -> String, preview: Preview) -> i32 {
     if !std::io::stdout().is_terminal() {
         eprintln!("vox ui는 터미널에서 실행해 주세요.");
         return 1;
@@ -197,7 +206,7 @@ pub fn run(home: &Path, status: String, preview: Preview) -> i32 {
     // init은 패닉 훅까지 걸어 패닉 때도 터미널을 되돌린다.
     let mut terminal = ratatui::init();
     let result = loop {
-        if let Err(error) = terminal.draw(|frame| draw(frame, &state, &status)) {
+        if let Err(error) = terminal.draw(|frame| draw(frame, &state, &status())) {
             break Err(error);
         }
         let key = match event::read() {
@@ -353,6 +362,16 @@ mod tests {
         state.apply(Action::Next);
         assert!(!state.config.muted);
         assert!(state.message.is_some());
+    }
+
+    #[test]
+    fn broken_config_warns_as_soon_as_screen_opens() {
+        let home = tempfile::tempdir().unwrap();
+        let url = VoxPaths::for_home(home.path()).config_url;
+        std::fs::create_dir_all(url.parent().unwrap()).unwrap();
+        std::fs::write(&url, "{").unwrap();
+        let state = QuickSettings::load(home.path());
+        assert!(state.message.as_deref().unwrap().contains("JSON 형식"));
     }
 
     #[test]
