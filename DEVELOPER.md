@@ -76,7 +76,7 @@ vox daemon
               └── AudioPlayer (cpal, 24 kHz)
 
 vox init [--repair] (runtime + model, run once before install)
-vox mute | mode | companion | session | dnd | mic | english | skip | replay | allow | deny | status | doctor | start | stop | restart
+vox ui (all settings) | session | skip | replay | allow | deny | status | doctor | start | stop | restart
 
 Codex / Claude / Grok / Gemini
   │ spawn: <executable> mcp   (stdio MCP)
@@ -121,7 +121,7 @@ No HTML comments or speech JSON in the chat body. Each user-visible turn is one 
 Policy (`ModePolicy::admit`):
 
 - **mute** rejects all speech
-- **`companion_enabled == false`** (`vox companion off`) rejects `lane=companion`; work lane still plays
+- **`companion_enabled == false`** (Basic tab in `vox ui`) rejects `lane=companion`; work lane still plays
 - **focus / quiet / night** reject `priority=subagent`
 - **quiet / night** apply volume ceilings (0.45 / 0.20)
 - **work** lane forces neutral emotion for prosody

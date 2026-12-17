@@ -38,7 +38,7 @@ After `vox install`:
 4. **Claude Code:** restart the app so `mcp__vox__speak` and `mcp__vox__install` appear. Skills: `~/.claude/skills/vox-{install,speak}`.
 5. **Grok:** run **`/mcps`** so `vox__speak` and `vox__install` appear. Skills: `~/.grok/skills/vox-{install,speak}`. Use `search_tool` / `use_tool` when the host requires it. Side-effect hooks live in `~/.grok/hooks/vox.json` (skip a stale briefing, fixed notices, a SessionStart `vox restart` line when the daemon is down). They do not inject the turn-briefing paragraph — Grok discards an allowing hook’s stdout, so the contract stays on the skill and MCP. Outside your home directory, run `/hooks-trust` or those hooks stay off.
 6. **Codex:** use `vox install --codex --repair` for Codex only. MCP and hooks live in `$CODEX_HOME/config.toml` and `$CODEX_HOME/hooks.json` (default `~/.codex`); pass the same `CODEX_HOME` to install, doctor, and uninstall. Shared skills remain in `~/.agents/skills` (`vox-install`, `vox-speak`). If install or `vox doctor` says the hook hash is missing, review vox in `/hooks` (App: Review hooks). A matching hash prints no review line. One Codex profile per user is managed; uninstall using the previous profile before switching. The optional plugin (`plugins/vox`) contains skills only; update or disable older plugin copies to avoid duplicate hooks.
-7. Claude and Codex can also announce a complex goal, a milestone or a continuation after automatic compaction. Use `vox briefing learn` for concept explanations or `vox briefing review` for risk checks. At the end of a user-visible turn the agent speaks once via MCP `speak`: what changed, then one next action. Silence only when the turn adds nothing new.
+7. Claude and Codex can also announce a complex goal, a milestone or a continuation after automatic compaction. In `vox ui` (Briefing tab) pick `learn` for concept explanations or `review` for risk checks. At the end of a user-visible turn the agent speaks once via MCP `speak`: what changed, then one next action. Silence only when the turn adds nothing new.
 
 Repair without wiping unrelated host settings:
 
@@ -53,14 +53,8 @@ vox install --repair
 
 ```sh
 vox status [--line]
-vox ui                          # boxed status + quick settings (arrows change, r restart, i install, q close)
-vox mode [normal|focus|quiet|verbose|night]
-vox mute [on|off|toggle]
+vox ui                          # all settings: Basic, Briefing, English, Voice tabs (Tab to switch, arrows change, r restart, i install, q close)
 vox session off|on|list|clear   # mute only the chat that sends the next prompt within 5 minutes
-vox companion [on|off|toggle]
-vox dnd [on|off|toggle]
-vox mic [on|off|toggle]
-vox english [on|off|toggle|speed <0.7-2.0>]
 vox skip [--all]
 vox replay [n]
 vox allow [id]
@@ -72,8 +66,8 @@ vox restart
 ```
 
 - **Mode** — `normal` (default); `focus` / `quiet` / `night` suppress `priority=subagent`; quiet/night also lower volume ceilings; `verbose` includes subagent speech
-- **Mute** — pause or restore speech
-- **Companion voice** — `vox companion` turns companion-lane speech on or off (work lane still plays when mute is off)
+- **Mute** — pause or restore speech (`vox ui`, Basic tab)
+- **Companion voice** — turns companion-lane speech on or off in `vox ui` (work lane still plays when mute is off). The old setting commands (`vox mute`, `vox mode`, `vox companion`, `vox dnd`, `vox mic`, `vox voice`, `vox briefing`, `vox english`) now print “이 설정은 vox ui에서 바꿔 주세요.” and exit 64
 - **skip / replay** — `skip` stops the current utterance (`--all` also clears the queue); submitting a new prompt in Claude, Codex, or Grok automatically drops that session’s earlier companion briefing (decision waits, notices, and other sessions stay); a Grok `StopCancelled` with `user_interrupt` does the same; `replay [n]` replays the last n played utterances (1–10, oldest first; memory only)
 - **Earcons** — short tones before decision, attention, failure, and done notices. Set `"earcons": false` in `config.json` to turn them off; mute silences them too
 - **doctor** — diagnostics, including MCP wiring and socket reachability. The first matching recovery is `vox init` (voice runtime not ready), `vox install --repair`, `vox restart`, or `vox start`
@@ -83,19 +77,14 @@ Agents call MCP `speak`. Hosts spawn `/opt/homebrew/bin/vox mcp` (source build: 
 
 ## Configuration
 
-Settings live in `~/.vox/config.json`, and the model lives in `~/.vox/models/qwen3-tts-mlx/`. The daemon reloads `config.json` on every utterance. Change it with the CLI. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
+Settings live in `~/.vox/config.json`, and the model lives in `~/.vox/models/qwen3-tts-mlx/`. The daemon reloads `config.json` on every utterance. Change it with `vox ui`. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
 
-```sh
-vox mute on
-vox mode focus
-vox companion off
-```
-
-| Key | Command |
+| Key | Where |
 | --- | --- |
-| `muted` | `vox mute [on\|off\|toggle]` |
-| `mode` | `vox mode [normal\|focus\|quiet\|verbose\|night]` |
-| `companionEnabled` | `vox companion [on\|off\|toggle]` |
+| `muted`, `mode`, `companionEnabled`, `dndSync`, `micSync` | `vox ui` Basic tab |
+| `briefingStyle`, `briefingStart`, `briefingResume`, `progressIntervalSeconds` | `vox ui` Briefing tab |
+| `english`, `englishSpeed`, `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs` | `vox ui` English tab |
+| `companionVoice`, `englishVoice` | `vox ui` Voice tab |
 
 `volumeCeilings`, `categoryVoices`, `voiceSpeeds`, `companionVoice`, `nightWhisper`, `earcons`, `briefingReminder`, `permissionRelay`, and `pronunciations` (defaults: `vox` → `복스`, plus Codex/Grok/MCP) are stored in the same file. Playback uses the voice on each `speak` call. Companion playback follows `companionVoice` if set, otherwise the per-session rotation in `~/Library/Application Support/vox/session-voices.json`. Work-lane role voices follow the catalog in [README.md](README.md).
 
@@ -135,4 +124,4 @@ Limit a repair to one host with `--claude`, `--codex`, `--grok`, or `--gemini`. 
 - Follow the mode guidance Claude and Codex hooks append (focus: one sentence; quiet: short or silent, tagged `(mic)`, `(dnd)`, or `(dnd, mic)` when a restriction raised quiet; night: decisions only; muted: do not call speak). Grok hooks do not deliver that paragraph. Grok reads `mode`, `muted`, and `reason` (only when the microphone or Do Not Disturb raised the mode) from the speak reply.
 - Pass `session` with the host session id so that chat keeps its companion voice. Speed ~0.93, volume ~0.85. Work lane keeps the voice you pass. Subagents do not brief the user, but speak once when their work is done: `priority=subagent`, `lane=work`, one fact.
 - Do not put speech JSON or HTML comments in the chat body.
-- Mute, mode, companion, replay, and diagnostics: `vox mute`, `vox session off`, `vox mode`, `vox companion`, `vox skip`, `vox replay`, `vox doctor`.
+- Settings, session mute, replay, and diagnostics: `vox ui`, `vox session off`, `vox skip`, `vox replay`, `vox doctor`.

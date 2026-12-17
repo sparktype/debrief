@@ -16,7 +16,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 
 범위 밖:
 
-- 음성 인식, 마이크 녹음(사용 중 여부만 `vox mic`가 읽음), vox 쪽 요약
+- 음성 인식, 마이크 녹음(사용 중 여부만 마이크 연동이 읽음), vox 쪽 요약
 - `vox speak` 명령, 메뉴바 앱, Stop 훅에서 문장을 뽑는 방식
 
 ## 요구 사항
@@ -109,7 +109,7 @@ Codex만 사용하면 `vox install --codex --repair`를 실행합니다. 별도 
 
 ## 명령
 
-인자 없이 실행하면 한국어 사용법(서비스·음성 설정·재생·설치·에이전트 연동 묶음)이 표준 출력으로 나오고 종료 코드는 0입니다. 알 수 없는 명령은 표준 에러와 종료 코드 64입니다.
+인자 없이 실행하면 한국어 사용법(서비스·설정·재생·설치·에이전트 연동 묶음)이 표준 출력으로 나오고 종료 코드는 0입니다. 알 수 없는 명령은 표준 에러와 종료 코드 64입니다.
 
 ```sh
 vox help
@@ -117,24 +117,7 @@ vox init [--repair]
 vox status [--line]
 vox doctor
 vox ui
-vox mute [on|off|toggle]
 vox session [off|on|list|clear]
-vox mode [normal|focus|quiet|verbose|night]
-vox companion [on|off|toggle]
-vox dnd [on|off|toggle]
-vox mic [on|off|toggle]
-vox voice [<이름>|rotate|list]
-vox voice preview <이름>
-vox briefing <summary|explain|learn|review>
-vox briefing start <always|complex|on|off>
-vox briefing resume <on|off>
-vox briefing progress <초>
-vox english [on|off|toggle|speed <0.7-2.0>]
-vox english voice <이름|rotate|list>
-vox english voice preview <이름>
-vox english level <A2|B1|B2>
-vox english <terms|repeat|bilingual> <on|off>
-vox english shadowing <0-5000>
 vox skip [--all]
 vox replay [n]
 vox allow [id]
@@ -179,10 +162,7 @@ vox 0.12.0
 
 | 명령 | 동작 |
 | --- | --- |
-| `vox ui` | 박스 화면에서 데몬·모델·첫 소리 지연을 보고, 음소거·모드·도우미 음성·도우미 목소리·영어 듣기·방해금지·마이크 연동을 바꿉니다. ↑↓ 이동, ←→/Enter 변경, `p` 미리 듣기, `r` 재시작, `i` 설치(둘 다 y/N 확인 뒤 기존 명령 출력 그대로), `q` 닫기. 설정은 바로 저장됩니다. |
-| `vox mute` | 인자가 없으면 토글합니다. `on` / `off`는 지정입니다. 다음 발화부터 적용됩니다. |
-| `vox mode` | 인자가 없으면 `현재 모드는 <mode>입니다.` 값이 있으면 `모드를 <mode>로 설정했습니다.` |
-| `vox companion` | 도우미 음성(companion lane)을 켜거나 끕니다. 꺼도 work lane은 음소거가 아니면 재생됩니다. |
+| `vox ui` | 설정은 모두 여기서 바꿉니다. 위 박스에 데몬·모델·첫 소리 지연, 아래 탭 네 개 — **기본**(음소거·모드·도우미 음성·방해금지·마이크 연동), **브리핑**(방식·시작 브리핑·압축 후 브리핑·진행 알림 간격), **영어**(영어 듣기·속도·수준·용어 설명·반복·영한·문장 사이 쉼), **음성**(도우미 목소리·영어 목소리). ↑↓ 이동, ←→/Enter 변경, `Tab`/`Shift+Tab`·`1`–`4` 탭, `p` 미리 듣기, `r` 재시작, `i` 설치(둘 다 y/N 확인 뒤 기존 명령 출력 그대로), `q` 닫기. 바꾸면 바로 저장되고 다음 발화부터 적용됩니다. 도우미 음성을 꺼도 work lane은 음소거가 아니면 재생됩니다. 예전 설정 명령(`vox mute`·`vox mode`·`vox companion`·`vox dnd`·`vox mic`·`vox voice`·`vox briefing`·`vox english`)은 “이 설정은 vox ui에서 바꿔 주세요.”를 내고 종료 코드 64입니다. |
 | `vox skip` | 지금 재생 중인 발화만 끊고 다음 발화는 이어서 재생합니다. `--all`이면 대기열도 비웁니다. Claude·Codex·Grok에서 새 프롬프트를 보내면 그 세션의 지난 도우미 브리핑은 자동으로 끊깁니다(결정 대기·알림·다른 세션 발화는 그대로). Grok에서 사용자가 턴을 끊으면(`StopCancelled`의 `user_interrupt`) 그 세션 브리핑도 끊습니다. |
 | `vox replay` | 최근 재생한 발화 n개(1–10, 기본 1)를 오래된 순서로 다시 들려줍니다. 기록은 데몬 메모리에만 있어 재시작하면 비워집니다. |
 | `vox allow` / `vox deny` | `permissionRelay`로 중계된 Claude Code 권한 요청에 답합니다. id 없이 실행하면 대기 요청이 하나일 때 도구·설명·입력 미리보기를 보여 주고 한 번 더 묻습니다. 여럿이면 id 목록을 보여 줍니다. 10분 넘은 요청은 버립니다. |
@@ -198,42 +178,26 @@ vox 0.12.0
 
 Claude와 Codex가 현재 대화에서 직접 문장을 작성하고 MCP `speak`로 보냅니다. 별도 요약 API 키는 필요 없습니다. 실제 발화 시점과 표현은 호스트 모델의 판단에 따릅니다. `vox status`로 설정을 확인합니다.
 
-| 시점 | 기본 동작 | 변경 예 |
+| 시점 | 기본 동작 | `vox ui` 브리핑 탭 |
 |---|---|---|
-| 작업 시작 | 복잡한 요청이면 목표와 핵심 제약을 먼저 설명합니다. `complex`와 `on`은 같은 설정입니다 | 매번 요청하려면 `vox briefing start always`, 끄려면 `vox briefing start off` |
-| 진행 중 | 중요한 발견이나 장애가 있을 때만 알립니다. 한 턴 안에서 진행 알림 간격은 기본 90초입니다 | `vox briefing progress 120` 또는 `0`으로 끄기 |
-| 자동 압축 후 | 다음 사용자 입력에서 같은 작업을 이어갈 때 시작 설명 대신 확인된 진행 상황과 다음 단계를 한 번 요청합니다 | `vox briefing resume off` |
-| 작업 종료 | `summary`는 결과와 다음 행동, 기본 `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | `vox briefing learn` |
+| 작업 시작 | 복잡한 요청이면 목표와 핵심 제약을 먼저 설명합니다. `complex`와 `on`은 같은 설정입니다 | 시작 브리핑: 매번·복잡한 작업·꺼짐 |
+| 진행 중 | 중요한 발견이나 장애가 있을 때만 알립니다. 한 턴 안에서 진행 알림 간격은 기본 90초입니다 | 진행 알림 간격: 10초씩, 0이면 꺼짐 |
+| 자동 압축 후 | 다음 사용자 입력에서 같은 작업을 이어갈 때 시작 설명 대신 확인된 진행 상황과 다음 단계를 한 번 요청합니다 | 압축 후 브리핑 |
+| 작업 종료 | `summary`는 결과와 다음 행동, 기본 `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | 방식 |
 
 추가 브리핑은 도우미가 켜진 normal·verbose 모드에서 요청합니다. 시작·복원·진행 발화가 있어도 최종 브리핑은 별도로 요청합니다. 설정 파일 키는 `briefingStart`, `briefingStartAlways`, `briefingResume`, `progressIntervalSeconds`, `briefingStyle`입니다.
 
 ### 영어 듣기와 쉐도잉
 
-영어 듣기도 로컬 Qwen으로 읽어 감정과 어조가 그대로 전달됩니다. 목소리는 다음과 같이 고릅니다.
-
-```sh
-vox english on
-vox english voice vivian          # 영어 도우미 목소리 고정
-vox english voice list
-vox english voice preview serena  # 설정을 바꾸지 않고 작업 레인에서 한 문장 재생
-```
-
-`vox english voice rotate`는 세션 순서에 따라 Vivian, Serena, Sohee, Ono Anna 중 한 명을 배정합니다.
+영어 듣기도 로컬 Qwen으로 읽어 감정과 어조가 그대로 전달됩니다. `vox ui`의 영어 탭에서 켜고, 음성 탭의 영어 목소리에서 목소리를 고릅니다(`p`로 미리 듣기). 순환을 고르면 세션 순서에 따라 Vivian, Serena, Sohee, Ono Anna 중 한 명을 배정합니다.
 
 Qwen 영어 도우미와 훅 알림에는 `englishVoice`를 사용합니다. 작업 레인의 명시적인 화자와 영한 번역의 한국어 화자는 유지합니다. normal·verbose 모드에서 별도 어조가 없는 중립 도우미 안내는 활기차게 읽습니다. 결정 요청은 예외이며, 에이전트가 지정한 우려·안도 등의 감정은 그대로 전달합니다. 합성과 미리 듣기는 이 Mac에서 처리합니다.
 
-```sh
-vox english on
-vox english level A2       # A2, B1(기본), B2
-vox english terms on       # 관련 기술 용어 하나를 쉬운 영어로 설명(기본 켜짐)
-vox english repeat on      # 영어 문장마다 같은 음성을 한 번 더 재생
-vox english bilingual on   # 영어 다음에 한국어 번역 재생
-vox english shadowing 1800 # 문장 사이에 최소 1.8초 확보(기본값)
-```
+영어 탭의 수준(A2·B1·B2), 용어 설명(관련 기술 용어 하나를 쉬운 영어로, 기본 켜짐), 반복(영어 문장마다 한 번 더), 영한(영어 다음에 한국어 번역), 문장 사이 쉼(100ms씩, 기본 1800ms)으로 조절합니다.
 
 영어 듣기는 기본 꺼짐입니다. 수준과 용어 설명은 호스트 모델에 전달하는 지침입니다. 반복·영한 재생·추가 쉼은 메인 도우미 브리핑에 적용하며 결정 요청은 제외합니다. 영한 모드에서는 모델이 한 요청의 첫 줄에 영어, 다음 줄에 한국어 번역을 작성합니다. 번역이 없으면 원문만 재생합니다. 반복과 영한 재생을 함께 켜면 영어 문장별로 두 번 읽은 뒤 한국어를 한 번 읽습니다.
 
-설정 키는 `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs`입니다. 용어 설명은 기본 켜짐, 반복과 영한 재생은 기본 꺼짐이며 쉼은 0~5000ms(기본 1800)입니다. `vox english off`는 학습 설정을 보존합니다.
+설정 키는 `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs`입니다. 용어 설명은 기본 켜짐, 반복과 영한 재생은 기본 꺼짐이며 쉼은 0~5000ms(기본 1800)입니다. 영어 듣기를 꺼도 학습 설정은 보존됩니다.
 
 ### 모드
 
@@ -264,12 +228,10 @@ Codex 훅은 지금 `hooks.json` 인덱스(빈 그룹을 포함한 배열 위치
 
 ## 설정
 
-설정은 `~/.vox/config.json` 한 파일입니다(폴더 권한 `0700`). 데몬은 발화마다 이 파일을 다시 읽으므로 재시작이 필요 없습니다. 바꾸는 방법은 CLI입니다. 잘못된 값은 파일을 쓰기 전에 거절되고, 저장에 실패하면 `설정을 저장하지 못했습니다.`이며 파일은 그대로입니다. JSON이 깨져 읽히지 않으면 그 발화는 기본값(모드 `normal`, 음소거 꺼짐, 도우미 음성 켜짐)으로 재생됩니다.
+설정은 `~/.vox/config.json` 한 파일입니다(폴더 권한 `0700`). 데몬은 발화마다 이 파일을 다시 읽으므로 재시작이 필요 없습니다. 바꾸는 방법은 `vox ui`입니다. 잘못된 값은 파일을 쓰기 전에 거절되고, 저장에 실패하면 `설정을 저장하지 못했습니다.`이며 파일은 그대로입니다. JSON이 깨져 읽히지 않으면 그 발화는 기본값(모드 `normal`, 음소거 꺼짐, 도우미 음성 켜짐)으로 재생됩니다.
 
 ```sh
-vox mute on
-vox mode night
-vox companion off
+vox ui
 vox status
 ```
 
@@ -292,18 +254,18 @@ vox status
 }
 ```
 
-| 키 | 의미 | 바꾸는 명령 |
+| 키 | 의미 | 바꾸는 곳 |
 | --- | --- | --- |
-| `muted` | 켜면 모든 발화를 재생하지 않습니다 | `vox mute` |
-| `mode` | `normal` `focus` `quiet` `verbose` `night` | `vox mode` |
-| `companionEnabled` | 끄면 companion lane만 빠집니다 | `vox companion` |
-| `volumeCeilings` | 모드별 볼륨 상한. 위 표의 기본값 | CLI는 이 맵을 바꾸지 않습니다 |
+| `muted` | 켜면 모든 발화를 재생하지 않습니다 | `vox ui` 기본 탭 |
+| `mode` | `normal` `focus` `quiet` `verbose` `night` | `vox ui` 기본 탭 |
+| `companionEnabled` | 끄면 companion lane만 빠집니다 | `vox ui` 기본 탭 |
+| `volumeCeilings` | 모드별 볼륨 상한. 위 표의 기본값 | `vox ui`는 이 맵을 바꾸지 않습니다 |
 | `categoryVoices` | 역할 이름 → 목소리(Qwen3-TTS 화자 `sohee`·`ryan`·`aiden`·`serena`·`vivian`·`eric`·`dylan`·`ono_anna`·`uncle_fu` 또는 레거시 별칭 `F1`–`M5`). 훅이 서브에이전트·작업 레인에 안내하는 역할 목소리를 덮어씁니다. 비어 있거나 알 수 없는 역할·목소리는 아래 역할 기본값 | 설정 파일을 직접 고칩니다 |
 | `voiceSpeeds` | 역할별 속도. 비어 있으면 요청의 `speed` | 설치가 비워 둡니다 |
 | `earcons` | 결정 대기·주의·실패·완료 알림 앞의 짧은 효과음. 기본 켜짐, 음소거면 나지 않습니다. 45초를 넘긴 도우미 발화를 버릴 때도 완료음을 한 번 냅니다. 결정 대기·다시 듣기·작업 레인은 내지 않습니다 | 설정 파일에서 `"earcons": false` |
-| `micSync` | 다른 앱이 마이크를 쓰는 동안(통화·회의) 유효 모드를 최소 quiet로 올립니다. 녹음하지 않고 사용 여부만 읽습니다(macOS 14.2+). 기본 꺼짐 | `vox mic on` |
-| `english` · `englishSpeed` | 영어 듣기 모드. 브리핑과 고정 알림을 `englishVoice`(기본 vivian) 목소리로 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
-| `companionVoice` | 도우미 목소리를 하나로 고정합니다(Qwen3-TTS 화자 또는 `F1`–`M5`). 고정하면 세션마다 돌지 않고 훅 알림도 같은 목소리입니다. 비어 있거나 모르는 이름이면 지금처럼 세션마다 순환합니다 | `vox voice ryan` · 순환으로 되돌리기 `vox voice rotate` · 미리 듣기 `vox voice preview aiden` |
+| `micSync` | 다른 앱이 마이크를 쓰는 동안(통화·회의) 유효 모드를 최소 quiet로 올립니다. 녹음하지 않고 사용 여부만 읽습니다(macOS 14.2+). 기본 꺼짐 | `vox ui` 기본 탭 |
+| `english` · `englishSpeed` | 영어 듣기 모드. 브리핑과 고정 알림을 `englishVoice`(기본 vivian) 목소리로 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. 기본 꺼짐 | `vox ui` 영어 탭 |
+| `companionVoice` | 도우미 목소리를 하나로 고정합니다(Qwen3-TTS 화자 또는 `F1`–`M5`). 고정하면 세션마다 돌지 않고 훅 알림도 같은 목소리입니다. 비어 있거나 모르는 이름이면 지금처럼 세션마다 순환합니다 | `vox ui` 음성 탭(`p` 미리 듣기) |
 | `nightWhisper` | night 모드에서 Qwen3-TTS `instruct`에 속삭이는 부드러운 전달 지시를 합칩니다. 기본 꺼짐 | 설정 파일에서 `"nightWhisper": true` |
 | `briefingReminder` | 에이전트가 말없이 `longTurnSeconds` 넘게 걸린 턴을 끝내려 하면 Stop 훅이 한 번 되돌려 `speak` 브리핑을 요청합니다(Claude와 Grok은 `additionalContext`, Codex는 `decision: block`). 되돌린 뒤에도 말하지 않으면 기존 완료 알림이 나옵니다. quiet·night·음소거에서는 되돌리지 않습니다. 모델 호출이 한 번 늘어서 기본 꺼짐 | 설정 파일에서 `"briefingReminder": true` |
 | `permissionRelay` | Claude Code 채널 권한 중계. 켜고 `claude --dangerously-load-development-channels server:vox`로 실행하면 도구 승인 요청이 vox로 중계되고 `vox allow`·`vox deny`로 답할 수 있습니다(터미널 대화상자도 그대로 열려 있고 먼저 온 답이 쓰입니다). Channels는 research preview이고, Team·Enterprise는 관리자가 `channelsEnabled`를 켜야 합니다. 기본 꺼짐 | 설정 파일에서 `"permissionRelay": true` |
