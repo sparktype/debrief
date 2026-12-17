@@ -1,8 +1,9 @@
 // vox ui: 자주 바꾸는 설정 7개를 박스 화면에서 키보드로 바꾸는 빠른 설정 TUI
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
@@ -144,14 +145,21 @@ impl QuickSettings {
             Item::Dnd => ConfigurationCommands::apply_dnd(toggle, home),
             Item::Mic => ConfigurationCommands::apply_mic(toggle, home),
             Item::Mode => {
-                let at = MODES.iter().position(|m| *m == self.config.mode).unwrap_or(0);
+                let at = MODES
+                    .iter()
+                    .position(|m| *m == self.config.mode)
+                    .unwrap_or(0);
                 let next = MODES[step(at, MODES.len(), forward)];
                 ConfigurationCommands::apply_mode(Some(next.as_str()), home)
             }
             Item::Voice => {
                 // 0번은 세션마다 순환(None), 그 뒤는 Qwen 화자.
                 let mut choices: Vec<Option<String>> = vec![None];
-                choices.extend(VoxCommand::english_voices().into_iter().map(|v| Some(v.into())));
+                choices.extend(
+                    VoxCommand::english_voices()
+                        .into_iter()
+                        .map(|v| Some(v.into())),
+                );
                 let at = choices
                     .iter()
                     .position(|v| *v == self.config.companion_voice)
@@ -175,6 +183,50 @@ fn step(at: usize, len: usize, forward: bool) -> usize {
         (at + 1) % len
     } else {
         (at + len - 1) % len
+    }
+}
+
+pub type Preview = fn(&Path, String) -> Result<(), &'static str>;
+
+pub fn run(home: &Path, status: String, preview: Preview) -> i32 {
+    if !std::io::stdout().is_terminal() {
+        eprintln!("vox ui는 터미널에서 실행해 주세요.");
+        return 1;
+    }
+    let mut state = QuickSettings::load(home);
+    // init은 패닉 훅까지 걸어 패닉 때도 터미널을 되돌린다.
+    let mut terminal = ratatui::init();
+    let result = loop {
+        if let Err(error) = terminal.draw(|frame| draw(frame, &state, &status)) {
+            break Err(error);
+        }
+        let key = match event::read() {
+            Ok(Event::Key(key)) if key.kind == KeyEventKind::Press => key,
+            Ok(_) => continue,
+            Err(error) => break Err(error),
+        };
+        let Some(action) = action_for(key) else {
+            continue;
+        };
+        if action == Action::Preview {
+            let voice = state
+                .config
+                .companion_voice
+                .clone()
+                .unwrap_or_else(|| VoxCommand::english_voices()[0].to_string());
+            state.message = preview(home, voice).err().map(str::to_string);
+        }
+        if !state.apply(action) {
+            break Ok(());
+        }
+    };
+    ratatui::restore();
+    match result {
+        Ok(()) => 0,
+        Err(_) => {
+            eprintln!("화면을 표시하지 못했습니다.");
+            1
+        }
     }
 }
 
@@ -354,7 +406,12 @@ mod tests {
         let buffer = render(&QuickSettings::load(home.path()));
         assert_eq!(buffer[(59, 3)].symbol(), "┐");
         for y in 4..11 {
-            assert_eq!(buffer[(59, y)].symbol(), "│", "row {y}: {}", row_text(&buffer, y));
+            assert_eq!(
+                buffer[(59, y)].symbol(),
+                "│",
+                "row {y}: {}",
+                row_text(&buffer, y)
+            );
         }
         assert_eq!(buffer[(59, 11)].symbol(), "┘");
     }

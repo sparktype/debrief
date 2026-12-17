@@ -116,6 +116,7 @@ vox help
 vox init [--repair]
 vox status [--line]
 vox doctor
+vox ui
 vox mute [on|off|toggle]
 vox session [off|on|list|clear]
 vox mode [normal|focus|quiet|verbose|night]
@@ -178,6 +179,7 @@ vox 0.12.0
 
 | 명령 | 동작 |
 | --- | --- |
+| `vox ui` | 박스 화면에서 음소거·모드·도우미 음성·도우미 목소리·영어 듣기·방해금지·마이크 연동을 바꿉니다. ↑↓ 이동, ←→/Enter 변경, `p` 미리 듣기, `q` 닫기. 바꾸면 바로 저장됩니다. |
 | `vox mute` | 인자가 없으면 토글합니다. `on` / `off`는 지정입니다. 다음 발화부터 적용됩니다. |
 | `vox mode` | 인자가 없으면 `현재 모드는 <mode>입니다.` 값이 있으면 `모드를 <mode>로 설정했습니다.` |
 | `vox companion` | 도우미 음성(companion lane)을 켜거나 끕니다. 꺼도 work lane은 음소거가 아니면 재생됩니다. |

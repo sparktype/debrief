@@ -442,31 +442,13 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             println!("rotate · vox voice는 세션마다 순환, vox english voice는 여성 4명 중 순환");
             0
         }
-        VoxCommand::VoicePreview(voice) => {
-            let paths = VoxPaths::for_home(home);
-            let config = vox_core::VoxConfiguration::load(&paths.config_url);
-            if config.muted {
-                eprintln!("음소거 중입니다.");
-                return 1;
+        VoxCommand::VoicePreview(voice) => match request_voice_preview(home, voice) {
+            Ok(()) => 0,
+            Err(message) => {
+                eprintln!("{message}");
+                1
             }
-            // 영어 듣기 중이면 영어, 아니면 한국어 문장으로 같은 목소리를 들려준다.
-            let mut request = vox_core::install_chime::InstallChime::request(config.english);
-            request.cue = None;
-            request.envelope.voice = voice;
-            request.envelope.text = if config.english {
-                "Good morning! Let's take a look at your project and plan the next step."
-            } else {
-                "안녕하세요! 오늘 작업을 함께 살펴보고 다음 단계를 정해 볼게요."
-            }
-            .into();
-            match UnixSocketClient::new(paths.socket_url).submit(&request) {
-                Ok(()) => 0,
-                Err(_) => {
-                    eprintln!("미리 듣기를 요청하지 못했습니다. vox doctor로 연결을 확인하세요.");
-                    1
-                }
-            }
-        }
+        },
         VoxCommand::Briefing(setting) => print_configuration_result(home, || {
             ConfigurationCommands::apply_briefing(setting, home)?;
             println!("설정을 저장했습니다. 현재 설정은 vox status로 확인하세요.");
@@ -521,7 +503,12 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             server.run_with_permission_relay(std::io::stdin(), std::io::stdout());
             0
         }
-        VoxCommand::Ui => 0,
+        VoxCommand::Ui => {
+            let reachable =
+                UnixSocketClient::new(VoxPaths::for_home(home).socket_url).is_reachable();
+            let status = live_diagnostics(home).status_line(reachable);
+            ui::run(home, status, request_voice_preview)
+        }
         VoxCommand::Daemon => unreachable!("handled in main() before run_command"),
     }
 }
@@ -562,6 +549,27 @@ fn print_configuration_result(
             }
         },
     }
+}
+
+fn request_voice_preview(home: &std::path::Path, voice: String) -> Result<(), &'static str> {
+    let paths = VoxPaths::for_home(home);
+    let config = vox_core::VoxConfiguration::load(&paths.config_url);
+    if config.muted {
+        return Err("음소거 중입니다.");
+    }
+    // 영어 듣기 중이면 영어, 아니면 한국어 문장으로 같은 목소리를 들려준다.
+    let mut request = vox_core::install_chime::InstallChime::request(config.english);
+    request.cue = None;
+    request.envelope.voice = voice;
+    request.envelope.text = if config.english {
+        "Good morning! Let's take a look at your project and plan the next step."
+    } else {
+        "안녕하세요! 오늘 작업을 함께 살펴보고 다음 단계를 정해 볼게요."
+    }
+    .into();
+    UnixSocketClient::new(paths.socket_url)
+        .submit(&request)
+        .map_err(|_| "미리 듣기를 요청하지 못했습니다. vox doctor로 연결을 확인하세요.")
 }
 
 fn run_start(home: &std::path::Path) -> i32 {
