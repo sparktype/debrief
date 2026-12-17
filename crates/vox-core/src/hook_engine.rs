@@ -12,6 +12,13 @@ use crate::speech_lane::SpeechLane;
 use crate::speech_request::{SpeechPriority, SpeechRequest};
 use crate::voice_catalog::VoiceCatalog;
 
+#[derive(PartialEq)]
+enum BriefingAction {
+    None,
+    Remind,
+    Resume,
+}
+
 pub struct HookResult {
     pub stdout: Vec<u8>,
     pub submitted: bool,
@@ -57,12 +64,54 @@ impl<'a> HookEngine<'a> {
         configuration: &VoxConfiguration,
         restriction: Option<ModeRestriction>,
     ) -> String {
-        let guidance = Self::base_guidance(configuration, restriction);
+        let mut guidance = Self::base_guidance(configuration, restriction);
         if configuration.english && !configuration.muted {
-            // speak 규약의 "사용자 언어" 규칙을 덮어쓴다.
-            return format!("{guidance} English listening mode: write the speak text in plain, natural spoken English (short sentences, everyday words), even if the user writes in Korean.");
+            let level = match configuration.english_level.as_str() {
+                "A2" => "A2, simple words and short clauses",
+                "B2" => "B2, natural professional language",
+                _ => "B1, everyday words and short sentences",
+            };
+            guidance.push_str(&format!(
+                " English listening mode: speak English ({level}) even for Korean prompts."
+            ));
+            if configuration.english_terms {
+                guidance
+                    .push_str(" Explain one relevant technical term in plain English when useful.");
+            }
+            if configuration.english_bilingual {
+                guidance.push_str(" For main companion briefings except decisions, send one text with English on line 1 and its Korean translation on line 2. No labels.");
+            }
         }
         guidance
+    }
+
+    fn briefing_guidance(&self, context: &mut String, resume: bool) {
+        use crate::configuration::VoxMode;
+        let config = &self.configuration;
+        if !matches!(config.mode, VoxMode::Normal | VoxMode::Verbose) || !config.companion_enabled {
+            return;
+        }
+        match config.briefing_style.as_str() {
+            "explain" => {
+                context.push_str(" Final: explain why the change works and how to verify it.")
+            }
+            "learn" => context.push_str(
+                " Final: teach one underlying concept using this task and a concrete check.",
+            ),
+            "review" => context.push_str(" Final: identify the main risk and how to test it."),
+            _ => {}
+        }
+        if resume && config.briefing_resume {
+            context.push_str(" After compaction, if continuing this task, first use phase=resume once for verified progress and next step. Skip unrelated tasks.");
+        } else if config.briefing_start {
+            context.push_str(" Complex tasks: phase=start with goal + constraint.");
+        }
+        if config.progress_interval_seconds > 0 {
+            context.push_str(&format!(
+                " phase=progress for milestones or blockers only ({}s min).",
+                config.progress_interval_seconds
+            ));
+        }
     }
 
     fn base_guidance(
@@ -115,8 +164,8 @@ impl<'a> HookEngine<'a> {
     }
 
     pub fn handle_at(&self, event: &HookEvent, source: HostSource, now: u64) -> HookResult {
-        let (notice, remind) = self.notice_for(event, source, now);
-        if remind {
+        let (notice, action) = self.notice_for(event, source, now);
+        if action == BriefingAction::Remind {
             return HookResult {
                 stdout: Self::reminder_output(event, source),
                 submitted: false,
@@ -147,9 +196,8 @@ impl<'a> HookEngine<'a> {
                 }
                 // UserPromptSubmit은 VoiceCatalog가 세션 보이스를 쓰지 않으므로 슬롯을 점유하지 않는다.
                 // 서브에이전트나 음소거된 세션도 세션 로테이션 슬롯을 차지하지 않는다.
-                let session_voice = if matches!(event.name, HookEventName::SessionStart)
-                    && !self.is_muted(&event.session_id)
-                {
+                let muted = self.is_muted(&event.session_id);
+                let session_voice = if matches!(event.name, HookEventName::SessionStart) && !muted {
                     self.configuration.fixed_companion_voice().or_else(|| {
                         self.session_voices
                             .and_then(|store| store.claim(&event.session_id).ok())
@@ -157,20 +205,23 @@ impl<'a> HookEngine<'a> {
                 } else {
                     None
                 };
-                let context = VoiceCatalog::context_with_voices(
-                    event,
-                    source,
-                    session_voice.as_deref(),
-                    &self.configuration.category_voices,
-                );
-                let context = if matches!(event.name, HookEventName::SubagentStart) {
-                    context
+                let mut context = if muted {
+                    "vox muted: do not call speak.".to_owned()
                 } else {
-                    format!(
-                        "{context} {}",
-                        Self::mode_guidance(&self.configuration, self.restriction)
+                    VoiceCatalog::context_with_voices(
+                        event,
+                        source,
+                        session_voice.as_deref(),
+                        &self.configuration.category_voices,
                     )
                 };
+                if !muted && event.name != HookEventName::SubagentStart {
+                    if matches!(source, HostSource::Claude | HostSource::Codex) {
+                        self.briefing_guidance(&mut context, action == BriefingAction::Resume);
+                    }
+                    context.push(' ');
+                    context.push_str(&Self::mode_guidance(&self.configuration, self.restriction));
+                }
                 let stdout = HookAdapter::context_output(&context, event, source);
                 let control = matches!(event.name, HookEventName::UserPromptSubmit)
                     .then(|| crate::daemon_control::Control::SkipSession(event.session_id.clone()));
@@ -287,7 +338,7 @@ impl<'a> HookEngine<'a> {
         event: &HookEvent,
         source: HostSource,
         now: u64,
-    ) -> (Option<SpeechRequest>, bool) {
+    ) -> (Option<SpeechRequest>, BriefingAction) {
         // 자동 승인 모드에서는 분류기 판정 전에 PermissionRequest가 돌아 실제 대화상자가 아니다.
         // 그 모드에서 사용자에게 정말 뜬 대화상자는 Notification `permission_prompt`로 알 수 있다.
         let auto_approving = matches!(
@@ -349,7 +400,7 @@ impl<'a> HookEngine<'a> {
                 .update(now, |states| {
                     if event.name == HookEventName::SessionEnd {
                         states.remove(&event.session_id);
-                        return (None, None, false, false);
+                        return (None, None, false, BriefingAction::None);
                     }
                     states.touch(&event.session_id, project, now);
                     let mut long_turn_elapsed = None;
@@ -362,10 +413,14 @@ impl<'a> HookEngine<'a> {
                             .peek_turn(&event.session_id, now)
                             .is_some_and(|turn| long_silent(&turn))
                     {
-                        return (None, None, true, true);
+                        return (None, None, true, BriefingAction::Remind);
                     }
+                    let mut action = BriefingAction::None;
                     match event.name {
                         HookEventName::UserPromptSubmit => {
+                            if states.take_resume(&event.session_id) {
+                                action = BriefingAction::Resume;
+                            }
                             states.begin_turn(&event.session_id, now)
                         }
                         HookEventName::Stop => {
@@ -374,8 +429,17 @@ impl<'a> HookEngine<'a> {
                                 .filter(long_silent)
                                 .map(|(elapsed, _)| elapsed);
                         }
-                        // 실패로 끝난 턴은 이후 Stop의 완료 알림 대상에서 뺀다.
-                        HookEventName::StopFailure => {
+                        HookEventName::PostCompact
+                            if wants_notice
+                                && self.configuration.briefing_resume
+                                && !self.is_muted(&event.session_id)
+                                && matches!(source, HostSource::Claude | HostSource::Codex) =>
+                        {
+                            states.set_resume(&event.session_id);
+                        }
+                        // 실패하거나 중단한 턴은 이후 Stop의 완료 알림 대상에서 뺀다.
+                        HookEventName::StopFailure | HookEventName::Interrupt => {
+                            states.take_resume(&event.session_id);
                             states.finish_turn(&event.session_id, now);
                         }
                         _ => {}
@@ -405,18 +469,15 @@ impl<'a> HookEngine<'a> {
                         .configuration
                         .session_label
                         .then(|| states.label_for(&event.session_id, now));
-                    (long_turn_elapsed, label.flatten(), allowed, false)
+                    (long_turn_elapsed, label.flatten(), allowed, action)
                 })
                 .ok()
         });
         // 상태 저장소를 쓸 수 없으면 쿨다운이 필요한 알림은 조용히 건너뛴다.
-        let (long_turn_elapsed, label, allowed, remind) =
-            tracked.unwrap_or((None, None, cooldown.is_none(), false));
-        if remind {
-            return (None, true);
-        }
-        if !wants_notice || !allowed {
-            return (None, false);
+        let (long_turn_elapsed, label, allowed, action) =
+            tracked.unwrap_or((None, None, cooldown.is_none(), BriefingAction::None));
+        if action != BriefingAction::None || !wants_notice || !allowed {
+            return (None, action);
         }
 
         let (body, emotion) = match event.name {
@@ -429,7 +490,7 @@ impl<'a> HookEngine<'a> {
             ),
             HookEventName::Stop => {
                 let Some(elapsed) = long_turn_elapsed else {
-                    return (None, false);
+                    return (None, action);
                 };
                 let minutes = ((elapsed + 30) / 60).max(1);
                 let body = if self.configuration.english {
@@ -482,7 +543,7 @@ impl<'a> HookEngine<'a> {
             ),
             // 압축이 끝나면 말 대신 완료음만 낸다.
             HookEventName::PostCompact => (String::new(), SpeechEmotion::Neutral),
-            _ => return (None, false),
+            _ => return (None, action),
         };
         let text = match label {
             Some(label) if !body.is_empty() => format!("{label}. {body}"),
@@ -519,7 +580,7 @@ impl<'a> HookEngine<'a> {
             // 데몬이 세션별 음소거를 판정한다.
             session: Some(event.session_id.clone()),
         };
-        (Some(notice), false)
+        (Some(notice), action)
     }
 }
 
@@ -754,7 +815,8 @@ mod tests {
         assert!(text(again).contains("session=alpha"));
         let subagent_text = text(subagent);
         assert!(subagent_text.contains("M1"));
-        assert!(!subagent_text.contains("session="));
+        // 세션 음소거를 적용할 수 있게 ID는 넘기되, 역할 목소리는 순환 슬롯을 쓰지 않는다.
+        assert!(subagent_text.contains("session=child"));
         assert_eq!(store.claim("gamma").unwrap(), "F3");
     }
 

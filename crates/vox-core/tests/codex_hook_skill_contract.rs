@@ -148,3 +148,90 @@ fn codex_installed_speak_skill_is_discoverable_for_codex_and_keeps_output_bounda
     assert!(skill.contains("intent") && skill.contains("muted") && skill.contains("ownership"));
     assert!(skill.contains("tone") && skill.contains("Qwen3-TTS"));
 }
+
+#[test]
+fn both_hosts_restore_once_after_automatic_compaction_and_ignore_interrupted_stops() {
+    for host in [HostSource::Claude, HostSource::Codex] {
+        let home = tempfile::tempdir().unwrap();
+        let store = SessionStateStore::new(home.path().join("state.json"));
+        let engine = HookEngine::new(None).with_state(
+            &store,
+            VoxConfiguration {
+                briefing_reminder: true,
+                ..Default::default()
+            },
+        );
+        let run = |name: &str, trigger: &str, now| {
+            let input = serde_json::to_vec(&json!({
+                "hook_event_name":name, "session_id":SESSION, "trigger":trigger
+            }))
+            .unwrap();
+            engine.handle_at(&HookAdapter::decode(&input, host).unwrap(), host, now)
+        };
+        let prompt = |now| context(&run("UserPromptSubmit", "", now).stdout, "UserPromptSubmit");
+        assert!(prompt(1).contains("phase=start"));
+        run("PostCompact", "manual", 2);
+        assert!(!prompt(3).contains("phase=resume"));
+        run("PostCompact", "auto", 4);
+        let restored = prompt(5);
+        assert!(restored.contains("phase=resume") && !restored.contains("phase=start"));
+        assert!(restored.contains("phase=progress") && restored.contains("phase=final"));
+        assert!(!prompt(6).contains("phase=resume"));
+        if host == HostSource::Codex {
+            run("Interrupt", "", 90);
+            let stop = run("Stop", "", 91);
+            assert!(stop.notice.is_none());
+            assert_eq!(stop.stdout, b"{}");
+        }
+    }
+}
+
+#[test]
+fn both_hosts_follow_style_language_and_silence_settings() {
+    for host in [HostSource::Claude, HostSource::Codex] {
+        let home = tempfile::tempdir().unwrap();
+        let store = SessionStateStore::new(home.path().join("state.json"));
+        let guidance = |name: &str, config| {
+            let input =
+                serde_json::to_vec(&json!({"hook_event_name":name,"session_id":SESSION})).unwrap();
+            let event = HookAdapter::decode(&input, host).unwrap();
+            context(
+                &HookEngine::new(None)
+                    .with_state(&store, config)
+                    .handle_at(&event, host, 1)
+                    .stdout,
+                name,
+            )
+        };
+        for (style, expected) in [("learn", "concept"), ("explain", "why"), ("review", "risk")] {
+            let text = guidance(
+                "UserPromptSubmit",
+                VoxConfiguration {
+                    briefing_style: style.into(),
+                    briefing_start: false,
+                    progress_interval_seconds: 0,
+                    english: true,
+                    english_level: "A2".into(),
+                    english_terms: true,
+                    english_bilingual: true,
+                    ..Default::default()
+                },
+            );
+            for part in [expected, "A2", "technical term", "Korean translation"] {
+                assert!(text.contains(part), "{text}");
+            }
+            assert!(!text.contains("phase=start") && !text.contains("phase=progress"));
+        }
+        for name in ["SessionStart", "UserPromptSubmit", "SubagentStart"] {
+            let text = guidance(
+                name,
+                VoxConfiguration {
+                    muted_sessions: vec![SESSION.into()],
+                    ..Default::default()
+                },
+            );
+            assert_eq!(text, "vox muted: do not call speak.");
+        }
+        assert!(guidance("SubagentStart", VoxConfiguration::default()).contains(SESSION));
+    }
+}

@@ -17,7 +17,8 @@ At the end of each user-visible turn, call speak **once**. Two short sentences i
 
 | Field | Required | Notes |
 |-------|----------|--------|
-| text | yes | ≤ 800 chars |
+| text | yes | ≤ 800 chars. Follow the current hook for explanation style and language. In bilingual mode use one English line followed by its Korean translation on a new line |
+| phase | no | Default `final`. Only when the hook requests it, also use `start` for complex goals, `progress` for important changes, or `resume` after compaction. Include `session`, use main priority, omit decision intent |
 | voice | no | Qwen3-TTS speaker (`sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu`) or alias F1…M5 (default `sohee`/F1). On `lane=companion` the server uses the user's `companionVoice` if set, else one rotating voice per `session`, so omit it. Work lane uses this value |
 | speed / volume | no | default 0.93 (0.7–2.0) / 0.85 (0.0–1.0) |
 | session | no | Host session id from the hook; keeps the companion voice |

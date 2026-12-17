@@ -79,6 +79,25 @@ pub struct VoxConfiguration {
     /// 말없이 `longTurnSeconds` 넘게 걸린 턴의 Stop을 한 번 되돌려 speak 브리핑을 요청한다. 기본 꺼짐.
     #[serde(default)]
     pub briefing_reminder: bool,
+    #[serde(default = "default_briefing_style")]
+    pub briefing_style: String,
+    #[serde(default = "default_briefing_enabled")]
+    pub briefing_start: bool,
+    #[serde(default = "default_briefing_enabled")]
+    pub briefing_resume: bool,
+    /// 주요 진행 상황을 알리는 최소 간격. 0이면 진행 알림을 끈다.
+    #[serde(default = "default_progress_interval_seconds")]
+    pub progress_interval_seconds: u64,
+    #[serde(default = "default_english_level")]
+    pub english_level: String,
+    #[serde(default)]
+    pub english_terms: bool,
+    #[serde(default)]
+    pub english_repeat: bool,
+    #[serde(default)]
+    pub english_bilingual: bool,
+    #[serde(default)]
+    pub shadowing_ms: u64,
     /// Claude Code 채널 권한 중계(`vox allow|deny`). 호스트가 `--channels`로 이 서버를 골라야 동작한다. 기본 꺼짐.
     #[serde(default)]
     pub permission_relay: bool,
@@ -113,6 +132,19 @@ fn default_prosody_punctuation() -> bool {
 
 fn default_mode() -> VoxMode {
     VoxMode::Normal
+}
+
+fn default_briefing_style() -> String {
+    "summary".into()
+}
+fn default_briefing_enabled() -> bool {
+    true
+}
+fn default_progress_interval_seconds() -> u64 {
+    90
+}
+fn default_english_level() -> String {
+    "B1".into()
 }
 
 fn default_english_speed() -> f64 {
@@ -180,6 +212,15 @@ impl Default for VoxConfiguration {
             earcons: default_earcons(),
             pronunciations: HashMap::new(),
             briefing_reminder: false,
+            briefing_style: default_briefing_style(),
+            briefing_start: default_briefing_enabled(),
+            briefing_resume: default_briefing_enabled(),
+            progress_interval_seconds: default_progress_interval_seconds(),
+            english_level: default_english_level(),
+            english_terms: false,
+            english_repeat: false,
+            english_bilingual: false,
+            shadowing_ms: 0,
             permission_relay: false,
             english: false,
             english_speed: default_english_speed(),
@@ -355,9 +396,45 @@ pub enum ConfigurationCommandError {
     SaveFailed(String),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BriefingSetting {
+    Style(String),
+    Start(bool),
+    Resume(bool),
+    Progress(u64),
+    Level(String),
+    Terms(bool),
+    Repeat(bool),
+    Bilingual(bool),
+    Shadowing(u64),
+}
+
 pub struct ConfigurationCommands;
 
 impl ConfigurationCommands {
+    pub fn apply_briefing(
+        setting: BriefingSetting,
+        home: &Path,
+    ) -> Result<VoxConfiguration, ConfigurationCommandError> {
+        let url = VoxPaths::for_home(home).config_url;
+        let mut config = VoxConfiguration::load_strict(&url)?;
+        match setting {
+            BriefingSetting::Style(style) => config.briefing_style = style,
+            BriefingSetting::Start(on) => config.briefing_start = on,
+            BriefingSetting::Resume(on) => config.briefing_resume = on,
+            BriefingSetting::Progress(seconds) => config.progress_interval_seconds = seconds,
+            BriefingSetting::Level(level) => config.english_level = level,
+            BriefingSetting::Terms(on) => config.english_terms = on,
+            BriefingSetting::Repeat(on) => config.english_repeat = on,
+            BriefingSetting::Bilingual(on) => config.english_bilingual = on,
+            BriefingSetting::Shadowing(ms) => config.shadowing_ms = ms,
+        }
+        config
+            .save(&url)
+            .map_err(|error| ConfigurationCommandError::SaveFailed(error.to_string()))?;
+        Ok(config)
+    }
+
     pub fn apply_mode(
         raw_value: Option<&str>,
         home: &Path,

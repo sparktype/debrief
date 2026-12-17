@@ -7,12 +7,14 @@ vox is a macOS 14+ Apple Silicon TTS service delivered as one Rust executable pl
 1. prepare the voice runtime and model with `vox init` (a uv-managed venv in `~/.vox/runtime/`, the **Qwen3-TTS 1.7B CustomVoice** MLX model in `~/.vox/models/qwen3-tts-mlx/`); `vox install` no longer downloads the model;
 2. install the executable, LaunchAgent (`com.vox.tts`), host MCP registration, skills (`vox-install` / `vox-speak`), and lifecycle hooks;
 3. accept agent MCP tools:
-   - **`speak`**: `text`; optional `voice` (Qwen3-TTS speakers `sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu` or legacy aliases `F1`–`M5`; `companionVoice`/session voice on `companion`), `emotion` (10 values: `neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`), `tone` (companion lane, up to 200 characters of natural-language delivery guidance), `speed` (default `0.93`, 0.7–2.0), `volume` (default `0.85`, 0.0–1.0), `priority`, `lane` (`companion`|`work`), `session`, `intent` (`decision`);
+   - **`speak`**: `text`; optional `phase` (`start`, `progress`, `resume`, default `final`), `voice` (Qwen3-TTS speakers `sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu` or legacy aliases `F1`–`M5`; `companionVoice`/session voice on `companion`), `emotion` (10 values: `neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`), `tone` (companion lane, up to 200 characters of natural-language delivery guidance), `speed` (default `0.93`, 0.7–2.0), `volume` (default `0.85`, 0.0–1.0), `priority`, `lane` (`companion`|`work`), `session`, `intent` (`decision`);
    - **`install`**: optional `hosts`, optional `repair` (default `true`);
 4. synthesize locally with `MlxBackend`, which drives the worker over one-line JSON on stdin/stdout (default model `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, constant `MLX_MODEL_REPO`; one request per sentence, streamed 24 kHz chunks, `speed` passed to the model) and play audio (`cpal`). The Candle path (`QwenEngine`, `qwen_tts`, `candle-*`), WSOLA, and first-chunk splitting are removed;
 5. expose diagnostics through `vox status` and `vox doctor` (`last-error.json`, `latency.jsonl`).
 
 The coding agent owns summarization and selects spoken text and voice/emotion/tone/speed parameters.
+
+Claude and Codex use the same session state for hooks and MCP. Only a successful main `final` submission counts toward the Stop reminder. Earlier phases require an active turn, a session ID, main priority and no decision intent. Start and resume share one opening per turn. Progress has its own per-turn cooldown. Automatic PostCompact schedules a single resume instruction for the next UserPromptSubmit. In English bilingual mode send both lines in one `text` field, for example `"Tests passed.\n테스트가 통과했습니다."`.
 
 ## Source layout
 
@@ -173,7 +175,7 @@ cargo build --release
 
 GitHub Actions runs workspace tests and Clippy with `--locked` on `macos-15`, builds the `vox` executable for `aarch64-apple-darwin`, and verifies its architecture. A tag push matching `v*` also checks that `vox help` reports the tagged version, then publishes `vox-<tag>-arm64.tar.gz` and its SHA-256 checksum to GitHub Releases.
 
-`VoxVersion::CURRENT` reads `0.9.0` from the workspace through `CARGO_PKG_VERSION`. The release tag for this version is `v0.9.0`. The `sparktype/tap/vox` formula installs the prebuilt executable and declares `uv` as a dependency. Users finish setup with `vox init` and then `vox install`.
+`VoxVersion::CURRENT` reads `0.10.0` from the workspace through `CARGO_PKG_VERSION`. The release tag for this version is `v0.10.0`. The `sparktype/tap/vox` formula installs the prebuilt executable and declares `uv` as a dependency. Users finish setup with `vox init` and then `vox install`.
 
 Inspect the release binary with `file target/aarch64-apple-darwin/release/vox`. Worker tests run without a model: `VOX_WORKER_FAKE=1` makes `worker.py` emit deterministic sine chunks (ready immediately). End-to-end synthesis needs a real `vox init` on an Apple Silicon Mac. `VOX_TEST_MODEL_DIR` belonged to the removed Candle smoke test.
 

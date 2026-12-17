@@ -375,15 +375,27 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                     SpeechLane::Companion => request.tone.as_deref(),
                 };
                 let whisper = current.night_whisper && current.mode == VoxMode::Night;
-                let instruct = EmotionProsody::build_instruct(
-                    effective_emotion,
-                    effective_tone,
-                    effective_speed,
-                    whisper,
-                    EmotionProsody::contains_hangul(&pronounced),
-                );
+                let learning = current.english
+                    && request.is_main()
+                    && request.lane == SpeechLane::Companion
+                    && !request.decision;
                 let spoken = EmotionProsody::sanitize_text(&pronounced);
-                let pause_seconds = EmotionProsody::pause_seconds(effective_emotion);
+                // 한 요청에 영어 원문과 한국어 풀이를 담아 취소와 재생 순서를 함께 관리한다.
+                let (original, translation) = spoken
+                    .split_once('\n')
+                    .filter(|(_, rest)| {
+                        learning
+                            && current.english_bilingual
+                            && EmotionProsody::contains_hangul(rest)
+                    })
+                    .map_or((spoken.as_str(), None), |(first, rest)| {
+                        (first, Some(rest.trim()))
+                    });
+                let mut pause_seconds = EmotionProsody::pause_seconds(effective_emotion);
+                if learning {
+                    pause_seconds =
+                        pause_seconds.max(current.shadowing_ms.min(5000) as f64 / 1000.0);
+                }
                 // 첫 문장 합성 완료·첫 소리 시작 시각(dequeue 기준 µs). u64::MAX는 아직 없음.
                 let (synth_first_us, first_sound_us) =
                     (AtomicU64::new(u64::MAX), AtomicU64::new(u64::MAX));
@@ -422,22 +434,60 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                         }
                         played
                     });
-                    let result = backend.synthesize_sentences_for_mode(
-                        &spoken,
-                        &request.envelope.voice,
-                        effective_speed,
-                        Some(&instruct),
-                        current.english,
-                        &mut |buffer| {
-                            let _ = synth_first_us.compare_exchange(
-                                u64::MAX,
-                                micros(),
-                                Ordering::Relaxed,
-                                Ordering::Relaxed,
+                    let send = |buffer| {
+                        let _ = synth_first_us.compare_exchange(
+                            u64::MAX,
+                            micros(),
+                            Ordering::Relaxed,
+                            Ordering::Relaxed,
+                        );
+                        !discarded() && sender.send(buffer).is_ok()
+                    };
+                    let result = std::iter::once((original, current.english))
+                        .chain(translation.map(|text| (text, false)))
+                        .try_for_each(|(text, english)| {
+                            if discarded() {
+                                return Ok(());
+                            }
+                            let speed = if english {
+                                effective_speed
+                            } else {
+                                request.envelope.speed
+                            };
+                            let instruct = EmotionProsody::build_instruct(
+                                effective_emotion,
+                                effective_tone,
+                                speed,
+                                whisper,
+                                EmotionProsody::contains_hangul(text),
                             );
-                            !discarded() && sender.send(buffer).is_ok()
-                        },
-                    );
+                            // 재합성하지 않고 문장 하나의 PCM만 보관한다. 스트리밍 조각은 함께 반복한다.
+                            let mut sentence = Vec::new();
+                            backend.synthesize_sentences_for_mode(
+                                text,
+                                &request.envelope.voice,
+                                speed,
+                                Some(&instruct),
+                                english,
+                                &mut |buffer| {
+                                    if learning && english && current.english_repeat {
+                                        if !buffer.continues_sentence
+                                            && !sentence.drain(..).all(send)
+                                        {
+                                            return false;
+                                        }
+                                        sentence.push(buffer.clone());
+                                    }
+                                    send(buffer)
+                                },
+                            )?;
+                            for buffer in sentence {
+                                if !send(buffer) {
+                                    break;
+                                }
+                            }
+                            Ok::<_, crate::tts_backend::TtsBackendError>(())
+                        });
                     drop(sender);
                     (result, player.join().unwrap_or(false))
                 });
@@ -1104,6 +1154,89 @@ mod tests {
         assert_eq!(daemon.backend.speeds(), vec![0.8]);
         assert_eq!(*daemon.backend.english_modes.lock().unwrap(), vec![true]);
         daemon.shutdown();
+    }
+
+    #[test]
+    fn learning_repeats_english_pcm_then_routes_translation_to_korean() {
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            RecordingBackend::new(None),
+            RecordingAudio::new(None),
+            || VoxConfiguration {
+                english: true,
+                english_repeat: true,
+                shadowing_ms: 1000,
+                english_bilingual: true,
+                ..Default::default()
+            },
+            None,
+        );
+        daemon.submit(request(SpeechPriority::Main, "Ready.\n준비됐어요.", 0.5));
+        daemon.audio.wait_until_count(3);
+        daemon.shutdown();
+        assert_eq!(daemon.backend.texts(), ["Ready.", "준비됐어요."]);
+        assert_eq!(*daemon.backend.english_modes.lock().unwrap(), [true, false]);
+        let buffers = daemon.audio.buffers.lock().unwrap();
+        assert_eq!(buffers.len(), 3);
+        assert_eq!(buffers[0], vec![6.0]);
+        assert_eq!(buffers[1].len(), 44101);
+        assert_eq!(buffers[1].last(), Some(&6.0));
+        assert_eq!(buffers[2].len(), 44101);
+    }
+
+    #[test]
+    fn learning_repeats_sentences_without_separating_streamed_chunks() {
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            ContinuationBackend,
+            RecordingAudio::new(None),
+            || VoxConfiguration {
+                english: true,
+                english_repeat: true,
+                shadowing_ms: 500,
+                ..Default::default()
+            },
+            None,
+        );
+        daemon.submit(request(SpeechPriority::Main, "A. B.", 0.5));
+        daemon.audio.wait_until_count(6);
+        daemon.shutdown();
+        let buffers = daemon.audio.buffers.lock().unwrap();
+        assert_eq!(
+            buffers
+                .iter()
+                .map(|b| *b.last().unwrap())
+                .collect::<Vec<_>>(),
+            [1., 2., 1., 2., 3., 3.]
+        );
+        assert_eq!(
+            buffers.iter().map(Vec::len).collect::<Vec<_>>(),
+            [1, 1, 22051, 1, 22051, 22051]
+        );
+    }
+
+    #[test]
+    fn learning_never_repeats_a_decision_request() {
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            RecordingBackend::new(None),
+            RecordingAudio::new(None),
+            || VoxConfiguration {
+                english: true,
+                english_repeat: true,
+                ..Default::default()
+            },
+            None,
+        );
+        let mut decision = request(SpeechPriority::Main, "Ready?", 0.5);
+        decision.decision = true;
+        daemon.submit(decision);
+        daemon.audio.wait_until_count(1);
+        daemon.shutdown();
+        assert_eq!(daemon.audio.markers(), [6]);
     }
 
     #[test]

@@ -17,7 +17,7 @@ debrief는 지금 Swift 단일 바이너리(macOS 14+, Apple Silicon 전용)로 
 
 전체 재작성. CLI/데몬 제어, MCP 서버(stdio JSON-RPC), LaunchAgent 설치·관리, Unix 소켓 클라이언트/서버, 호스트별(Claude Code/Codex/Grok) 훅·스킬 배선, Supertonic TTS 추론까지 전부 Rust로 옮긴다. 기존 Swift 소스는 재작성 완료 후 삭제한다.
 
-- **리포**: 같은 리포(`sparktype/debrief`), 새 브랜치(`feature/rust-rewrite`)에서 작업. 완료되면 `main`에 병합하고 Swift 소스를 제거한다.
+- **리포**: 같은 리포(`sparktype/vox`), 새 브랜치(`feature/rust-rewrite`)에서 작업. 완료되면 `main`에 병합하고 Swift 소스를 제거한다.
 - **버전**: 0.0.x를 마감하고 `0.1.0`부터 시작한다. 언어·배포 방식·다국어 지원이 함께 바뀌는 것을 이 경계로 표시한다.
 - **플랫폼**: 지금은 macOS 전용이지만, 오디오 재생/프로세스 매니저 계층을 크레이트 경계로 분리해 향후 Linux(systemd) 확장이 가능하게 열어둔다. 이번 재작성에서 Linux 지원을 실제로 구현하지는 않는다.
 
@@ -144,8 +144,8 @@ jobs:
 ```ruby
 class Debrief < Formula
   desc "Local TTS for Codex, Claude Code, and Grok"
-  homepage "https://github.com/sparktype/debrief"
-  url "https://github.com/sparktype/debrief/releases/download/v0.1.0/debrief-v0.1.0-arm64.tar.gz",
+  homepage "https://github.com/sparktype/vox"
+  url "https://github.com/sparktype/vox/releases/download/v0.1.0/debrief-v0.1.0-arm64.tar.gz",
       headers: ["Authorization: Bearer #{ENV.fetch("HOMEBREW_GITHUB_API_TOKEN", "")}"]
   sha256 "..."
   depends_on arch: :arm64

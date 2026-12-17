@@ -11,9 +11,19 @@ pub enum CommandError {
     Usage(String),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BriefingPhase {
+    Start,
+    Progress,
+    Resume,
+    Final,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpSpeakArguments {
     pub text: String,
+    pub phase: BriefingPhase,
     pub voice: String,
     pub speed: f64,
     pub volume: f64,
@@ -35,6 +45,7 @@ impl McpSpeakArguments {
             voice,
             speed,
             volume,
+            phase: BriefingPhase::Final,
             priority: SpeechPriority::Main,
             lane: SpeechLane::Companion,
             emotion: SpeechEmotion::Neutral,
@@ -84,7 +95,21 @@ impl McpSpeakTool {
         let session = Self::optional_session(object.get("session"))?;
         let decision = Self::optional_intent(object.get("intent"))?
             && matches!(priority, SpeechPriority::Main);
+        let phase = match object.get("phase") {
+            None => BriefingPhase::Final,
+            Some(value) => serde_json::from_value(value.clone())
+                .map_err(|_| CommandError::Usage("invalid speak phase".into()))?,
+        };
+        if phase != BriefingPhase::Final
+            && (session.is_none() || priority != SpeechPriority::Main || decision)
+        {
+            return Err(CommandError::Usage(
+                "start, resume and progress require session, main priority and no decision intent"
+                    .into(),
+            ));
+        }
         Ok(McpSpeakArguments {
+            phase,
             text,
             voice,
             speed,
@@ -103,6 +128,16 @@ impl McpSpeakTool {
         sink: &S,
         diagnostics: &crate::diagnostics::Diagnostics,
         companion_voice: Option<&str>,
+    ) -> McpToolCallResult {
+        Self::execute_if(arguments, sink, diagnostics, companion_voice, || true)
+    }
+
+    pub(crate) fn execute_if<S: SpeechSink>(
+        arguments: &McpSpeakArguments,
+        sink: &S,
+        diagnostics: &crate::diagnostics::Diagnostics,
+        companion_voice: Option<&str>,
+        admit: impl FnOnce() -> bool,
     ) -> McpToolCallResult {
         // EmotionProsody::apply가 값을 클램프하기 전에 원본 speed/volume 범위를 먼저 검증한다.
         if !arguments.speed.is_finite()
@@ -143,6 +178,13 @@ impl McpSpeakTool {
             return McpToolCallResult {
                 is_error: true,
                 message: "잘못된 speak 인자입니다.".to_string(),
+            };
+        }
+        // 유효하지 않은 요청은 시작·진행 알림의 전송 기회를 소모하지 않는다.
+        if !admit() {
+            return McpToolCallResult {
+                is_error: false,
+                message: r#"{"ok":true,"skipped":true}"#.into(),
             };
         }
         let request = SpeechRequest {

@@ -325,6 +325,30 @@ impl<'a> Diagnostics<'a> {
             ("방해금지 연동", on_off(configuration.dnd_sync).to_string()),
             ("마이크 연동", on_off(configuration.mic_sync).to_string()),
             (
+                "브리핑",
+                format!(
+                    "{} · 시작 {} · 압축 후 {} · 진행 {}",
+                    configuration.briefing_style,
+                    on_off(configuration.briefing_start),
+                    on_off(configuration.briefing_resume),
+                    match configuration.progress_interval_seconds {
+                        0 => on_off(false).to_string(),
+                        seconds => format!("{seconds}초"),
+                    }
+                ),
+            ),
+            (
+                "영어 학습",
+                format!(
+                    "{} · 용어 {} · 반복 {} · 영한 {} · 쉼 {}ms",
+                    configuration.english_level,
+                    on_off(configuration.english_terms),
+                    on_off(configuration.english_repeat),
+                    on_off(configuration.english_bilingual),
+                    configuration.shadowing_ms.min(5000)
+                ),
+            ),
+            (
                 "영어 듣기",
                 if configuration.english {
                     format!("켜짐 (빠르기 {})", configuration.english_speed)

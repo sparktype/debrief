@@ -302,16 +302,16 @@ impl VoiceCatalog {
         match event.name {
             // 프롬프트마다 들어가므로 짧게 둔다. 전체 계약은 SessionStart 지침과 도구 설명에 있다.
             HookEventName::UserPromptSubmit => format!(
-                "vox: at turn end call {} once (session={}): two short sentences, \
-what changed then the next action; after code work, what to verify (ownership). Set emotion/tone. Silence only if nothing new.",
+                "vox {} session={}. End once (phase=final): \
+what changed + next action (code ownership check). Silence only if nothing new.",
                 Self::tool_name(source),
                 event.session_id
             ),
             HookEventName::SubagentStart => format!(
                 "Subagent: do not brief the user. The main agent speaks what changed and the next action. \
-Speak once when your work is done: use {tool} with priority=subagent, lane=work, voice {} ({}): one fact only. \
+Speak once when your work is done: use {tool} with session={}, priority=subagent, lane=work, voice {} ({}): one fact only. \
 focus/quiet/night suppress subagent. No HTML/JSON speech in the body.",
-                assignment.voice, assignment.name
+                event.session_id, assignment.voice, assignment.name
             ),
             _ => format!(
                 "vox turn briefing via {tool}. At the end of each user-visible turn, speak once: two short sentences \

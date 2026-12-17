@@ -1,5 +1,5 @@
 // MCP stdio JSON-RPC 서버 (speak + install 도구)
-use crate::mcp_speak_tool::McpToolCallResult;
+use crate::mcp_speak_tool::{BriefingPhase, McpToolCallResult};
 use crate::speech_request::SpeechPriority;
 use crate::vox_version::VoxVersion;
 use serde_json::{json, Value};
@@ -122,7 +122,7 @@ impl McpJsonRpc {
             "name": "speak",
             "description":
                 "At the end of each user-visible turn, speak once: two short sentences — what changed, then the one next action. \
-        The agent writes the line. After code work, the next action names what the user must verify to keep code ownership. \
+        Follow the hook's style and English instructions. Use optional start, progress or resume phases only when prompted. The agent writes the line. After code work, the next action names what the user must verify to keep code ownership. \
         Silence only if nothing new. \
         lane=companion rotates one voice per session (pass session to keep it) or work uses the voice you pass; \
         Qwen3-TTS renders companion vocal expression from emotion (10 moods), optional natural-language tone, and speed. \
@@ -138,6 +138,12 @@ impl McpJsonRpc {
                     },
                     "speed": {"type": "number", "description": "default 0.93"},
                     "volume": {"type": "number", "description": "default 0.85"},
+                    "phase": {
+                        "type": "string",
+                        "enum": ["start", "progress", "resume", "final"],
+                        "default": "final",
+                        "description": "Final briefing by default. Use start for the plan, progress for milestones, or resume after compaction. These require session and main priority, without decision intent.",
+                    },
                     "priority": {
                         "type": "string",
                         "description": "main (default) or subagent; focus/quiet/night suppress subagent",
@@ -531,12 +537,54 @@ where
                         }
                     }
                     let companion_voice = Self::companion_voice(&parsed, &effective, &paths);
-                    let mut result = crate::mcp_speak_tool::McpSpeakTool::execute(
+                    let admit = || {
+                        use crate::configuration::VoxMode;
+                        if parsed.phase == BriefingPhase::Final {
+                            return true;
+                        }
+                        let Some((store, session, now)) = &session_state else {
+                            return false;
+                        };
+                        if effective.muted
+                            || effective.muted_sessions.contains(session)
+                            || !matches!(effective.mode, VoxMode::Normal | VoxMode::Verbose)
+                            || (parsed.lane == crate::speech_lane::SpeechLane::Companion
+                                && !effective.companion_enabled)
+                        {
+                            return false;
+                        }
+                        store
+                            .update(*now, |states| {
+                                if !matches!(states.peek_turn(session, *now), Some((_, false))) {
+                                    return false;
+                                }
+                                match parsed.phase {
+                                    BriefingPhase::Start => {
+                                        effective.briefing_start && states.allow_opening(session)
+                                    }
+                                    BriefingPhase::Resume => {
+                                        effective.briefing_resume && states.allow_opening(session)
+                                    }
+                                    BriefingPhase::Progress => states.allow_progress(
+                                        session,
+                                        *now,
+                                        effective.progress_interval_seconds,
+                                    ),
+                                    BriefingPhase::Final => unreachable!(),
+                                }
+                            })
+                            .unwrap_or(false)
+                    };
+                    let mut result = crate::mcp_speak_tool::McpSpeakTool::execute_if(
                         &parsed,
                         &self.sink,
                         &self.diagnostics,
                         companion_voice.as_deref(),
+                        admit,
                     );
+                    if parsed.phase != BriefingPhase::Final {
+                        return result;
+                    }
                     // Grok은 훅으로 모드 문단을 받지 않는다. 유효 모드와, 올라갔다면 이유를 돌려준다.
                     if !result.is_error {
                         let mut reply = json!({"ok": true, "mode": effective.mode.as_str()});
@@ -1027,6 +1075,78 @@ mod tests {
         crate::session_state::SessionStateStore::new(
             crate::paths::VoxPaths::for_home(home).session_state_url,
         )
+    }
+
+    #[test]
+    fn briefing_phases_validate_gate_and_preserve_the_final_briefing() {
+        use crate::configuration::{VoxConfiguration, VoxMode};
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::paths::VoxPaths::for_home(home.path());
+        let store = state_store(home.path());
+        let now = crate::session_state::now_seconds();
+        let begin = || store.update(now, |s| s.begin_turn("s", now)).unwrap();
+        let server = McpServer::new(
+            home.path().to_owned(),
+            RecordingSink(Default::default()),
+            NoopInstallRunner,
+        );
+        let call = |args: Value| server.call_tool(McpTool::Speak, args.as_object().unwrap());
+        for args in [
+            json!({"text":"x","phase":"progress"}),
+            json!({"text":"x","phase":"bad","session":"s"}),
+            json!({"text":"x","phase":"start","session":"s","priority":"subagent"}),
+            json!({"text":"x","phase":"start","session":"s","intent":"decision"}),
+        ] {
+            assert!(call(args).is_error);
+        }
+        let send = |phase: &str| {
+            let result = call(json!({"text":"Hello.\n안녕.","phase":phase,"session":"s"}));
+            assert!(!result.is_error);
+            serde_json::from_str::<Value>(&result.message).unwrap()["skipped"] != true
+        };
+        assert!(!send("start"));
+        begin();
+        for mode in [VoxMode::Quiet, VoxMode::Focus, VoxMode::Night] {
+            VoxConfiguration {
+                mode,
+                ..Default::default()
+            }
+            .save(&paths.config_url)
+            .unwrap();
+            assert!(!send("start"));
+        }
+        VoxConfiguration {
+            muted: true,
+            ..Default::default()
+        }
+        .save(&paths.config_url)
+        .unwrap();
+        assert!(!send("progress"));
+        VoxConfiguration {
+            briefing_start: false,
+            briefing_resume: false,
+            progress_interval_seconds: 0,
+            ..Default::default()
+        }
+        .save(&paths.config_url)
+        .unwrap();
+        for phase in ["start", "resume", "progress"] {
+            assert!(!send(phase));
+        }
+        assert!(server.sink.0.borrow().is_empty());
+        VoxConfiguration::default().save(&paths.config_url).unwrap();
+        assert!(send("start"));
+        assert!(!send("start"));
+        assert!(send("progress"));
+        assert!(!send("progress"));
+        assert!(!store.load().sessions["s"].spoken);
+        assert!(send("final"));
+        assert!(store.load().sessions["s"].spoken);
+        begin();
+        assert!(send("resume"));
+        assert!(!send("start"));
+        assert!(!store.load().sessions["s"].spoken);
+        assert_eq!(server.sink.0.borrow().len(), 4);
     }
 
     #[test]

@@ -26,7 +26,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 - `uv`(Homebrew 설치는 자동, 첫 `vox init`에 패키지·모델 다운로드와 약 6GB 여유 공간)
 - 소스 설치에는 Rust 툴체인(`rustup`)
 
-이 체크아웃의 버전은 `0.9.0`입니다.
+이 체크아웃의 버전은 `0.10.0`입니다.
 
 ## 설치
 
@@ -47,7 +47,7 @@ vox doctor           # runtime.lock이 어긋나면 vox init --repair를 안내�
 vox install          # 스킬·훅이 바뀐 릴리스만(CHANGELOG 안내). 설치는 항상 멱등 수리라 --repair는 호환용입니다
 ```
 
-### debrief에서 옮기기
+### 기존 설치에서 vox로 옮기기
 
 1. 기존 `debrief` 실행 파일로 `debrief uninstall`을 실행해 등록을 해제합니다. 별도 Codex 프로필을 썼다면 설치 때와 같은 `CODEX_HOME`을 지정합니다. 호스트 설정에 직접 추가했거나 수정한 `debrief` MCP·훅이 남으면 해당 항목만 확인해 제거하고, 예전 플러그인도 비활성화합니다.
 2. 예전 설정을 이어 쓰려면 `~/.debrief/config.json`을 `~/.vox/config.json`으로 복사합니다. 대상 파일이 이미 있으면 기존 내용과 비교해 필요한 설정만 옮깁니다. 이전 모델은 원래 위치에 두고 `vox init`이 새 Qwen 모델을 받게 합니다.
@@ -123,7 +123,13 @@ vox mode [normal|focus|quiet|verbose|night]
 vox companion [on|off|toggle]
 vox dnd [on|off|toggle]
 vox mic [on|off|toggle]
+vox briefing <summary|explain|learn|review>
+vox briefing <start|resume> <on|off>
+vox briefing progress <초>
 vox english [on|off|toggle|speed <0.7-2.0>]
+vox english level <A2|B1|B2>
+vox english <terms|repeat|bilingual> <on|off>
+vox english shadowing <0-5000>
 vox skip [--all]
 vox replay [n]
 vox allow [id]
@@ -137,7 +143,7 @@ vox uninstall [--codex] [--claude] [--grok] [--gemini]
 `vox status`는 데몬이 내려가 있어도 종료 코드 0입니다.
 
 ```text
-vox 0.9.0
+vox 0.10.0
 
 서비스
   프로세스      실행 중
@@ -181,6 +187,34 @@ vox 0.9.0
 | `vox stop` | 에이전트를 끄고 bootout 합니다. 실행 파일과 plist는 남습니다. |
 | `vox restart` | 실행 중이어도 에이전트를 내렸다가 다시 올립니다. 실행 파일·plist·설정은 바꾸지 않고, 데몬 메모리의 다시 듣기 기록은 사라집니다. `brew upgrade` 후 새 바이너리를 데몬에 적용할 때 실행하며, 소스 빌드만 `vox install`로 복사합니다. |
 | `vox uninstall` | 배선을 제거하고, 다이제스트가 설치 기록과 같은 실행 파일만 지웁니다. |
+
+### Claude와 Codex의 작업 브리핑
+
+Claude와 Codex가 현재 대화에서 직접 문장을 작성하고 MCP `speak`로 보냅니다. 별도 요약 API 키는 필요 없습니다. 실제 발화 시점과 표현은 호스트 모델의 판단에 따릅니다. `vox status`로 설정을 확인합니다.
+
+| 시점 | 기본 동작 | 변경 예 |
+|---|---|---|
+| 작업 시작 | 복잡한 요청이면 목표와 핵심 제약을 먼저 설명합니다. 간단한 요청은 건너뜁니다 | `vox briefing start off` |
+| 진행 중 | 중요한 발견이나 장애가 있을 때만 알립니다. 한 턴 안에서 진행 알림 간격은 기본 90초입니다 | `vox briefing progress 120` 또는 `0`으로 끄기 |
+| 자동 압축 후 | 다음 사용자 입력에서 같은 작업을 이어갈 때 시작 설명 대신 확인된 진행 상황과 다음 단계를 한 번 요청합니다 | `vox briefing resume off` |
+| 작업 종료 | 기본 `summary`는 결과와 다음 행동, `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | `vox briefing learn` |
+
+추가 브리핑은 도우미가 켜진 normal·verbose 모드에서 요청합니다. 시작·복원·진행 발화가 있어도 최종 브리핑은 별도로 요청합니다. 설정 파일 키는 `briefingStart`, `briefingResume`, `progressIntervalSeconds`, `briefingStyle`입니다.
+
+### 영어 듣기와 쉐도잉
+
+```sh
+vox english on
+vox english level A2       # A2, B1(기본), B2
+vox english terms on       # 관련 기술 용어 하나를 쉬운 영어로 설명
+vox english repeat on      # 영어 문장마다 같은 음성을 한 번 더 재생
+vox english bilingual on   # 영어 다음에 한국어 번역 재생
+vox english shadowing 1800 # 문장 사이에 최소 1.8초 확보
+```
+
+영어 듣기는 기본 꺼짐입니다. 수준과 용어 설명은 호스트 모델에 전달하는 지침입니다. 반복·영한 재생·추가 쉼은 메인 도우미 브리핑에 적용하며 결정 요청은 제외합니다. 영한 모드에서는 모델이 한 요청의 첫 줄에 영어, 다음 줄에 한국어 번역을 작성합니다. 번역이 없으면 원문만 재생합니다. 반복과 영한 재생을 함께 켜면 영어 문장별로 두 번 읽은 뒤 한국어를 한 번 읽습니다.
+
+설정 키는 `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs`입니다. 추가 옵션은 기본 꺼짐이며 쉼은 0~5000ms입니다. `vox english off`는 학습 설정을 보존합니다.
 
 ### 모드
 
@@ -288,7 +322,7 @@ tool_timeout_sec = 120
 
 ## 에이전트가 말하는 방법
 
-사용자에게 보이는 턴이 끝날 때 `speak`를 한 번 호출합니다. 두 문장, 사용자 언어: 무엇이 바뀌었는지, 다음에 할 행동 하나. 코드를 작성·수정·분석한 턴에서는 인지 부채를 줄이고 코드 오너십을 지키도록, 다음 행동이 사용자가 직접 확인해야 할 핵심(동작 변경, 삭제, 보안·데이터 경로, 에이전트의 가정, 확인·되돌리기 방법)이 됩니다. 새 사실도 다음 행동도 없으면 도구를 생략합니다. 채팅 본문에 발화 JSON이나 HTML 주석을 넣지 않습니다.
+시작·진행·복원 지침을 받은 경우에는 세션 ID와 함께 각각 `phase=start`, `progress`, `resume`을 사용합니다. 기본값은 `final`입니다. 사용자에게 보이는 턴이 끝날 때 `speak`를 한 번 호출합니다. 두 문장, 사용자 언어: 무엇이 바뀌었는지, 다음에 할 행동 하나. 코드를 작성·수정·분석한 턴에서는 인지 부채를 줄이고 코드 오너십을 지키도록, 다음 행동이 사용자가 직접 확인해야 할 핵심(동작 변경, 삭제, 보안·데이터 경로, 에이전트의 가정, 확인·되돌리기 방법)이 됩니다. 새 사실도 다음 행동도 없으면 도구를 생략합니다. 채팅 본문에 발화 JSON이나 HTML 주석을 넣지 않습니다.
 
 | 필드 | 필수 | 설명 |
 | --- | --- | --- |

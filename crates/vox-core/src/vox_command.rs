@@ -1,4 +1,5 @@
 // 설치·데몬·제어 명령 파싱
+use crate::configuration::BriefingSetting;
 use crate::mcp_speak_tool::CommandError;
 use crate::vox_version::VoxVersion;
 use std::collections::HashSet;
@@ -39,6 +40,7 @@ pub enum VoxCommand {
     Mic(Option<String>),
     English(Option<String>),
     EnglishSpeed(String),
+    Briefing(BriefingSetting),
     Skip {
         all: bool,
     },
@@ -54,6 +56,36 @@ pub enum VoxCommand {
 }
 
 impl VoxCommand {
+    fn parse_briefing(group: &str, key: &str, value: &str) -> Result<Self, CommandError> {
+        let invalid = || CommandError::Usage(format!("invalid {group} {key} {value}"));
+        let on = || match value {
+            "on" => Ok(true),
+            "off" => Ok(false),
+            _ => Err(invalid()),
+        };
+        Ok(Self::Briefing(match (group, key) {
+            ("briefing", "start") => BriefingSetting::Start(on()?),
+            ("briefing", "resume") => BriefingSetting::Resume(on()?),
+            ("briefing", "progress") => {
+                BriefingSetting::Progress(value.parse().map_err(|_| invalid())?)
+            }
+            ("english", "level") if matches!(value, "A2" | "B1" | "B2") => {
+                BriefingSetting::Level(value.into())
+            }
+            ("english", "terms") => BriefingSetting::Terms(on()?),
+            ("english", "repeat") => BriefingSetting::Repeat(on()?),
+            ("english", "bilingual") => BriefingSetting::Bilingual(on()?),
+            ("english", "shadowing") => BriefingSetting::Shadowing(
+                value
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|ms| *ms <= 5000)
+                    .ok_or_else(invalid)?,
+            ),
+            _ => return Err(invalid()),
+        }))
+    }
+
     pub fn usage_text() -> String {
         format!(
             "vox {version}\n\n{body}",
@@ -80,6 +112,12 @@ impl VoxCommand {
                 "  vox companion [on|off|toggle]  도우미 음성\n",
                 "  vox dnd [on|off|toggle]        방해금지 모드 연동\n",
                 "  vox mic [on|off|toggle]        마이크 사용 시 조용히 (녹음 없음)\n",
+                "  vox briefing <summary|explain|learn|review>  요약·설명·학습·검토 방식 선택\n",
+                "  vox briefing <start|resume> <on|off>       시작·압축 후 브리핑\n",
+                "  vox briefing progress <초>                 진행 알림 최소 간격 (0은 꺼짐)\n",
+                "  vox english level <A2|B1|B2>               영어 듣기 수준\n",
+                "  vox english <terms|repeat|bilingual> <on|off>  용어 설명·반복·영한 재생\n",
+                "  vox english shadowing <0-5000>             문장 사이 쉼 (밀리초)\n",
                 "  vox english [on|off|toggle]    영어 듣기 모드\n",
                 "  vox english speed <0.7-2.0>    영어 속도 (기본 0.9)\n",
                 "    on/off/toggle을 생략하면 상태가 전환됩니다.\n",
@@ -206,8 +244,19 @@ impl VoxCommand {
                 &["on", "off", "toggle"],
                 name,
             )?)),
+            "briefing" => match tail {
+                [style] if matches!(style.as_str(), "summary" | "explain" | "learn" | "review") => {
+                    Ok(Self::Briefing(BriefingSetting::Style(style.clone())))
+                }
+                [key, value] => Self::parse_briefing(name, key, value),
+                _ => Err(CommandError::Usage(
+                    "briefing requires summary, explain, learn, review, start, resume or progress"
+                        .into(),
+                )),
+            },
             "english" => match tail {
                 [word, value] if word == "speed" => Ok(VoxCommand::EnglishSpeed(value.clone())),
+                [key, value] => Self::parse_briefing(name, key, value),
                 _ => Ok(VoxCommand::English(Self::optional_choice(
                     tail,
                     &["on", "off", "toggle"],
@@ -450,6 +499,67 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<VoxCommand, CommandError> {
         VoxCommand::parse(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn briefing_commands_persist_settings_and_preserve_existing_preferences() {
+        use crate::configuration::{ConfigurationCommands, VoxConfiguration};
+        let home = tempfile::tempdir().unwrap();
+        let path = crate::paths::VoxPaths::for_home(home.path()).config_url;
+        let original: VoxConfiguration =
+            serde_json::from_str(r#"{"english":true,"englishSpeed":1.2}"#).unwrap();
+        assert_eq!(original.briefing_style, "summary");
+        assert!(original.briefing_start && original.briefing_resume);
+        assert_eq!(original.progress_interval_seconds, 90);
+        assert_eq!(original.english_level, "B1");
+        original.save(&path).unwrap();
+        for args in [
+            &["briefing", "explain"][..],
+            &["briefing", "start", "off"],
+            &["briefing", "resume", "off"],
+            &["briefing", "progress", "0"],
+            &["english", "level", "A2"],
+            &["english", "terms", "on"],
+            &["english", "repeat", "on"],
+            &["english", "bilingual", "on"],
+            &["english", "shadowing", "5000"],
+        ] {
+            let VoxCommand::Briefing(setting) = parse(args).unwrap() else {
+                panic!("{args:?}")
+            };
+            ConfigurationCommands::apply_briefing(setting, home.path()).unwrap();
+        }
+        assert_eq!(
+            VoxConfiguration::load_strict(&path).unwrap(),
+            VoxConfiguration {
+                briefing_style: "explain".into(),
+                briefing_start: false,
+                briefing_resume: false,
+                progress_interval_seconds: 0,
+                english_level: "A2".into(),
+                english_terms: true,
+                english_repeat: true,
+                english_bilingual: true,
+                shadowing_ms: 5000,
+                ..original
+            }
+        );
+    }
+
+    #[test]
+    fn briefing_commands_reject_invalid_settings() {
+        for args in [
+            &["briefing", "bad"][..],
+            &["briefing", "start", "maybe"],
+            &["briefing", "progress", "-1"],
+            &["english", "level", "C2"],
+            &["english", "shadowing", "5001"],
+            &["english", "repeat", "invalid"],
+            &["english", "resume", "on"],
+            &["briefing", "bilingual", "on"],
+        ] {
+            assert!(parse(args).is_err(), "{args:?}");
+        }
     }
 
     #[test]

@@ -17,6 +17,10 @@ pub struct SessionEntry {
     pub turn_started: Option<u64>,
     #[serde(default)]
     pub spoken: bool,
+    #[serde(default)]
+    pub resume_pending: bool,
+    #[serde(default)]
+    pub opening_sent: bool,
     /// 사용자 프롬프트를 한 번이라도 받은 세션인지. 서브에이전트는 받지 않는다.
     #[serde(default)]
     pub prompted: bool,
@@ -44,8 +48,33 @@ impl SessionStates {
         let entry = self.sessions.entry(session_id.to_string()).or_default();
         entry.turn_started = Some(now);
         entry.spoken = false;
+        entry.opening_sent = false;
+        entry.notice_at.remove("BriefingProgress");
         entry.prompted = true;
         entry.last_seen = now;
+    }
+
+    pub fn set_resume(&mut self, session_id: &str) {
+        if let Some(entry) = self.sessions.get_mut(session_id).filter(|e| e.prompted) {
+            entry.resume_pending = true;
+        }
+    }
+
+    pub fn take_resume(&mut self, session_id: &str) -> bool {
+        self.sessions
+            .get_mut(session_id)
+            .is_some_and(|entry| std::mem::take(&mut entry.resume_pending))
+    }
+
+    /// 작업 시작 설명과 압축 후 복원은 같은 턴에서 둘 중 한 번만 허용한다.
+    pub fn allow_opening(&mut self, session_id: &str) -> bool {
+        self.sessions
+            .get_mut(session_id)
+            .is_some_and(|entry| !std::mem::replace(&mut entry.opening_sent, true))
+    }
+
+    pub fn allow_progress(&mut self, session_id: &str, now: u64, interval: u64) -> bool {
+        interval > 0 && self.allow_notice(session_id, "BriefingProgress", now, interval)
     }
 
     pub fn remove(&mut self, session_id: &str) {
@@ -258,6 +287,27 @@ impl SessionStateStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn briefing_state_is_scoped_to_prompted_turns() {
+        let mut states = SessionStates::default();
+        states.touch("s", None, 1);
+        states.set_resume("s");
+        assert!(!states.take_resume("s"));
+        states.begin_turn("s", 2);
+        assert!(states.allow_opening("s"));
+        assert!(!states.allow_opening("s"));
+        assert!(!states.allow_progress("s", 3, 0));
+        assert!(states.allow_progress("s", 3, 90));
+        assert!(!states.allow_progress("s", 92, 90));
+        assert!(states.allow_progress("s", 93, 90));
+        states.set_resume("s");
+        states.begin_turn("s", 94);
+        assert!(states.take_resume("s"));
+        assert!(!states.take_resume("s"));
+        assert!(states.allow_opening("s"));
+        assert!(states.allow_progress("s", 94, 90));
+    }
 
     #[test]
     fn project_label_uses_directory_name_and_unwraps_worktrees() {

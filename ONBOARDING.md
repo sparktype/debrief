@@ -28,7 +28,7 @@ cargo build --release --locked
 
 A Homebrew install uses `/opt/homebrew/bin/vox` for LaunchAgent, MCP, and hooks. After `brew upgrade sparktype/tap/vox`, run `vox restart` (and `vox install --repair` when the CHANGELOG says so; if `vox doctor` flags `runtime.lock` or `runtime.worker`, run `vox init --repair`). A source build copies the executable to `~/.local/bin/vox`. Add `~/.local/bin` to `PATH` to run the CLI commands below.
 
-If you already run debrief, follow the [debrief migration steps](README.md#debrief에서-옮기기) before registering Vox with your hosts.
+If you already run debrief, follow the [migration steps](README.md#기존-설치에서-vox로-옮기기) before registering vox with your hosts.
 
 After `vox install`:
 
@@ -38,7 +38,7 @@ After `vox install`:
 4. **Claude Code:** restart the app so `mcp__vox__speak` and `mcp__vox__install` appear. Skills: `~/.claude/skills/vox-{install,speak}`.
 5. **Grok:** run **`/mcps`** so `vox__speak` and `vox__install` appear. Skills: `~/.grok/skills/vox-{install,speak}`. Use `search_tool` / `use_tool` when the host requires it. Side-effect hooks live in `~/.grok/hooks/vox.json` (skip a stale briefing, fixed notices, a SessionStart `vox restart` line when the daemon is down). They do not inject the turn-briefing paragraph — Grok discards an allowing hook’s stdout, so the contract stays on the skill and MCP. Outside your home directory, run `/hooks-trust` or those hooks stay off.
 6. **Codex:** use `vox install --codex --repair` for Codex only. MCP and hooks live in `$CODEX_HOME/config.toml` and `$CODEX_HOME/hooks.json` (default `~/.codex`); pass the same `CODEX_HOME` to install, doctor, and uninstall. Shared skills remain in `~/.agents/skills` (`vox-install`, `vox-speak`). If install or `vox doctor` says the hook hash is missing, review vox in `/hooks` (App: Review hooks). A matching hash prints no review line. One Codex profile per user is managed; uninstall using the previous profile before switching. The optional plugin (`plugins/vox`) contains skills only; update or disable older plugin copies to avoid duplicate hooks.
-7. At the end of a user-visible turn the agent speaks once via MCP `speak`: what changed, then one next action. Silence only when the turn adds nothing new.
+7. Claude and Codex can also announce a complex goal, a milestone or a continuation after automatic compaction. Use `vox briefing learn` for concept explanations or `vox briefing review` for risk checks. At the end of a user-visible turn the agent speaks once via MCP `speak`: what changed, then one next action. Silence only when the turn adds nothing new.
 
 Repair without wiping unrelated host settings:
 

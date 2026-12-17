@@ -436,6 +436,11 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             );
             Ok(())
         }),
+        VoxCommand::Briefing(setting) => print_configuration_result(home, || {
+            ConfigurationCommands::apply_briefing(setting, home)?;
+            println!("설정을 저장했습니다. 현재 설정은 vox status로 확인하세요.");
+            Ok(())
+        }),
         VoxCommand::English(action) => print_configuration_result(home, || {
             let updated = ConfigurationCommands::apply_english(action.as_deref(), home)?;
             if updated.english {

@@ -3,9 +3,23 @@
 이 프로젝트의 주요 변경 사항을 버전별로 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [0.10.0] - 2026-12-17
+
+기존 vox 사용자는 `brew upgrade sparktype/tap/vox` 후 `vox install`로 스킬과 훅을 갱신하고 호스트를 다시 여세요. 처음 설치할 때는 `brew install sparktype/tap/vox`, `vox init`, `vox install` 순서로 실행합니다. debrief 사용자는 [이전 안내](https://github.com/sparktype/vox/blob/v0.10.0/README.md#기존-설치에서-vox로-옮기기)를 먼저 확인하세요.
+
+### 추가
+- Claude와 Codex가 복잡한 작업을 시작할 때 목표를 설명하고 주요 진행 상황을 알립니다. 진행 알림의 최소 간격은 기본 90초이며 `vox briefing progress 0`으로 끌 수 있습니다.
+- `vox briefing summary|explain|learn|review`로 최종 브리핑 방식을 선택합니다. 자동 압축 후 다음 입력에서 같은 작업을 계속하면 진행 상황과 다음 단계를 안내합니다.
+- 영어 듣기에 A2·B1·B2 수준, 기술 용어 설명, 문장 반복, 영어 다음 한국어 번역 재생, 쉐도잉 간격 설정을 추가했습니다.
+- MCP `speak`의 선택 인자 `phase`로 시작·진행·복원·최종 브리핑을 구분합니다. 생략하면 기존처럼 최종 브리핑으로 처리합니다.
+
+### 수정
+- 음소거 상태의 발화 지침 충돌과 Codex 작업 중단 직후의 불필요한 완료 안내를 수정했습니다.
+- 저장소와 배포 주소를 [sparktype/vox](https://github.com/sparktype/vox)로 변경했습니다.
+
 ## [0.9.0] - 2026-12-16
 
-`brew install sparktype/tap/vox`로 설치한 뒤 `vox init`과 `vox install`을 실행합니다. 기존 사용자는 [debrief에서 옮기기](README.md#debrief에서-옮기기)를 따릅니다. 첫 `vox init`은 수 분이 걸리고 디스크 여유 공간 약 6GB가 필요합니다.
+`brew install sparktype/tap/vox`로 설치한 뒤 `vox init`과 `vox install`을 실행합니다. 기존 사용자는 [기존 설치에서 vox로 옮기기](README.md#기존-설치에서-vox로-옮기기)를 따릅니다. 첫 `vox init`은 수 분이 걸리고 디스크 여유 공간 약 6GB가 필요합니다.
 
 ### 추가
 - 영어 듣기 모드(`vox english on`)에서 MOSS-TTS-Nano의 여성 음성 Bella를 48 kHz 스테레오로 합성합니다. 출력 장치가 모노면 두 채널을 합칩니다. `vox init`으로 Nano를 준비할 때까지 Qwen을 사용합니다.
@@ -388,15 +402,16 @@
 - 단일 Swift 실행 파일이 Supertonic 3 모델 설치, 헤드리스 `LaunchAgent`, MCP `speak`/`install`, 호스트별 시작 훅·스킬 배선을 전부 담당합니다.
 - Homebrew 설치: `brew install sparktype/tap/chorus`, 이후 `chorus install` (0.0.2부터 `debrief`로 개명).
 
-[0.9.0]: https://github.com/sparktype/debrief/compare/v0.8.4...v0.9.0
-[0.2.0]: https://github.com/sparktype/debrief/compare/v0.1.3...v0.2.0
-[0.1.3]: https://github.com/sparktype/debrief/compare/v0.1.2...v0.1.3
-[0.1.2]: https://github.com/sparktype/debrief/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/sparktype/debrief/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/sparktype/debrief/compare/v0.0.6...v0.1.0
-[0.0.6]: https://github.com/sparktype/debrief/compare/v0.0.5...v0.0.6
-[0.0.5]: https://github.com/sparktype/debrief/compare/v0.0.4...v0.0.5
-[0.0.4]: https://github.com/sparktype/debrief/compare/v0.0.3...v0.0.4
-[0.0.3]: https://github.com/sparktype/debrief/compare/v0.0.2...v0.0.3
-[0.0.2]: https://github.com/sparktype/debrief/compare/v0.0.1...v0.0.2
-[0.0.1]: https://github.com/sparktype/debrief/releases/tag/v0.0.1
+[0.10.0]: https://github.com/sparktype/vox/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/sparktype/vox/compare/v0.8.4...v0.9.0
+[0.2.0]: https://github.com/sparktype/vox/compare/v0.1.3...v0.2.0
+[0.1.3]: https://github.com/sparktype/vox/compare/v0.1.2...v0.1.3
+[0.1.2]: https://github.com/sparktype/vox/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/sparktype/vox/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/sparktype/vox/compare/v0.0.6...v0.1.0
+[0.0.6]: https://github.com/sparktype/vox/compare/v0.0.5...v0.0.6
+[0.0.5]: https://github.com/sparktype/vox/compare/v0.0.4...v0.0.5
+[0.0.4]: https://github.com/sparktype/vox/compare/v0.0.3...v0.0.4
+[0.0.3]: https://github.com/sparktype/vox/compare/v0.0.2...v0.0.3
+[0.0.2]: https://github.com/sparktype/vox/compare/v0.0.1...v0.0.2
+[0.0.1]: https://github.com/sparktype/vox/releases/tag/v0.0.1

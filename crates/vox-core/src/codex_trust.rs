@@ -275,33 +275,31 @@ mod tests {
 
     #[test]
     fn identity_hash_matches_codex_main_as_of_2026_10() {
-        // The recorded Codex hashes include the executable path used when they were captured.
-        const CAPTURED_COMMAND: &str = "'/Users/spark/.local/bin/debrief' hook --source codex";
-        let hash =
-            |event, timeout| CodexTrust::identity_hash(event, CAPTURED_COMMAND, timeout, false);
+        // Codex의 정규화 규칙에 따라 키를 정렬한 compact JSON을 별도로 해시한 값이다.
+        let hash = |event, timeout| CodexTrust::identity_hash(event, COMMAND, timeout, false);
         assert_eq!(
             hash("session_start", 5),
-            "sha256:6c1d51b82764391842cd05978bb51091af3b2f0f52084b651f1d5c1902c2b8d5"
+            "sha256:ca9f67de17a36a973dbe5d2d54cdd262f208d051271a61f9ed689bcb1ecf878b"
         );
         assert_eq!(
             hash("permission_request", 5),
-            "sha256:a30708c92e1ad10cdba11ef4c28a0bb028df6162e874a808739c8e20b38f0244"
+            "sha256:ee300dcee8113ebe7b7177a07609ccfd0588730065bde6ad73fe24ec27d482a5"
         );
         assert_eq!(
             hash("user_prompt_submit", 5),
-            "sha256:50a5e2621efe7d6a8448b12ff0f13515b7ae6cdf55579a14270fee6ba3903705"
+            "sha256:741632ec5add0e95c96fbbdac45cea605c24aeb9e490583459c2163791dd249d"
         );
         assert_eq!(
             hash("stop", 5),
-            "sha256:34f51482a7ae5e9f4614d37f2d02de78027c4abb955e636d137772878700f771"
+            "sha256:70a58cdfe4ee862b870beb12279b27bbbe68c85c80022a9f11d9961e655bfcc6"
         );
         assert_eq!(
             hash("session_end", 3),
-            "sha256:e3eadcd4b25f59ba85676546252392346a82b15c344fd1a8dfc9a78a5a78d004"
+            "sha256:6c667e99bd90ec7053fa23d398e997abe0c6b8b75e805a5d5dadefb44701e8af"
         );
         assert_eq!(
             hash("interrupt", 3),
-            "sha256:f69772cc68a3322fb399d0c3985407869897df1dcdde3a8b18439cc2cc8d6deb"
+            "sha256:9e84ae916fe7a4e589b6a074de01f3acde78743ef46b0ba53ea7da44421b7d6c"
         );
         assert_ne!(
             CodexTrust::identity_hash("user_prompt_submit", COMMAND, 5, false),
