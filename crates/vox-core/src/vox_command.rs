@@ -50,6 +50,7 @@ pub enum VoxCommand {
     Allow(Option<String>),
     Deny(Option<String>),
     Doctor,
+    Ui,
     Hook {
         source: String,
     },
@@ -126,6 +127,7 @@ impl VoxCommand {
                 "  vox restart                    재시작 (재생 기록 초기화)\n",
                 "  vox daemon                     데몬 직접 실행\n\n",
                 "음성 설정\n",
+                "  vox ui                         빠른 설정 화면 (박스 UI)\n",
                 "  vox mute [on|off|toggle]       전체 음소거\n",
                 "  vox session off|on|list|clear  세션별 음소거 관리\n",
                 "    off/on은 5분 안에 다음 프롬프트를 보낸 세션에 적용됩니다.\n",
@@ -235,6 +237,10 @@ impl VoxCommand {
             "doctor" => {
                 Self::require_empty(tail, name)?;
                 Ok(VoxCommand::Doctor)
+            }
+            "ui" => {
+                Self::require_empty(tail, name)?;
+                Ok(VoxCommand::Ui)
             }
             "mute" => Ok(VoxCommand::Mute(Self::optional_choice(
                 tail,
@@ -712,6 +718,9 @@ mod tests {
         );
         assert!(parse(&["status", "--json"]).is_err());
         assert_eq!(parse(&["doctor"]), Ok(VoxCommand::Doctor));
+        assert_eq!(parse(&["ui"]), Ok(VoxCommand::Ui));
+        assert!(parse(&["ui", "x"]).is_err());
+        assert!(VoxCommand::usage_text().contains("vox ui"));
         assert_eq!(parse(&["allow"]), Ok(VoxCommand::Allow(None)));
         assert_eq!(
             parse(&["deny", "abcde"]),

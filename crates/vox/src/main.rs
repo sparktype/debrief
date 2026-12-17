@@ -519,6 +519,7 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             server.run_with_permission_relay(std::io::stdin(), std::io::stdout());
             0
         }
+        VoxCommand::Ui => 0,
         VoxCommand::Daemon => unreachable!("handled in main() before run_command"),
     }
 }
