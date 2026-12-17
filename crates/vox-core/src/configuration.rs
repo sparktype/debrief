@@ -123,6 +123,12 @@ pub struct VoxConfiguration {
     /// 도우미 목소리를 하나로 고정한다(Qwen3-TTS 화자 `sohee`…`uncle_fu` 또는 별칭 `F1–M5`). 비어 있거나 모르는 이름이면 세션마다 순환한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion_voice: Option<String>,
+    /// 한국어를 읽는 엔진. 영어 듣기 모드가 아니면 모든 발화를 이 엔진으로 읽는다. 기본 qwen.
+    #[serde(default)]
+    pub korean_engine: crate::tts_engine::TtsEngine,
+    /// 영어 듣기 모드에서 영어 원문을 읽는 엔진. 기본 qwen.
+    #[serde(default)]
+    pub english_engine: crate::tts_engine::TtsEngine,
 }
 
 /// 2026-11-25 청취: 4는 이상한 소리, 5를 거쳐 사용자가 8(원래 값)로 되돌림. 첫 소리는 5보다 약 0.26초 늦다.
@@ -246,6 +252,8 @@ impl Default for VoxConfiguration {
             prosody_punctuation: true,
             night_whisper: false,
             companion_voice: None,
+            korean_engine: Default::default(),
+            english_engine: Default::default(),
         }
     }
 }
@@ -432,6 +440,8 @@ pub enum BriefingSetting {
     Repeat(bool),
     Bilingual(bool),
     Shadowing(u64),
+    KoreanEngine(crate::tts_engine::TtsEngine),
+    EnglishEngine(crate::tts_engine::TtsEngine),
 }
 
 pub struct ConfigurationCommands;
@@ -462,6 +472,23 @@ impl ConfigurationCommands {
             BriefingSetting::Repeat(on) => config.english_repeat = on,
             BriefingSetting::Bilingual(on) => config.english_bilingual = on,
             BriefingSetting::Shadowing(ms) => config.shadowing_ms = ms,
+            // 새 엔진에 없는 목소리는 순환으로 되돌려 화면에 쓸 수 없는 이름이 남지 않게 한다.
+            BriefingSetting::KoreanEngine(engine) => {
+                config.korean_engine = engine;
+                if config
+                    .companion_voice
+                    .as_deref()
+                    .is_some_and(|voice| !engine.voices().contains(&voice))
+                {
+                    config.companion_voice = None;
+                }
+            }
+            BriefingSetting::EnglishEngine(engine) => {
+                config.english_engine = engine;
+                if !engine.voices().contains(&config.english_voice.as_str()) {
+                    config.english_voice = "rotate".into();
+                }
+            }
         }
         config
             .save(&url)
@@ -594,6 +621,33 @@ impl ConfigurationCommands {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn engines_default_to_qwen_and_unknown_engine_keeps_the_file_readable() {
+        use crate::tts_engine::TtsEngine;
+        let config: VoxConfiguration =
+            serde_json::from_str(r#"{"koreanEngine":"nano","englishEngine":"ming"}"#).unwrap();
+        assert_eq!(config.korean_engine, TtsEngine::Qwen);
+        assert_eq!(config.english_engine, TtsEngine::Ming);
+        assert_eq!(VoxConfiguration::default().english_engine, TtsEngine::Qwen);
+    }
+
+    #[test]
+    fn switching_engine_resets_a_voice_the_new_engine_does_not_have() {
+        use crate::tts_engine::TtsEngine;
+        let home = tempfile::tempdir().unwrap();
+        let apply = |setting| ConfigurationCommands::apply_briefing(setting, home.path()).unwrap();
+        apply(BriefingSetting::CompanionVoice(Some("ryan".into())));
+        apply(BriefingSetting::EnglishVoice("serena".into()));
+        let config = apply(BriefingSetting::KoreanEngine(TtsEngine::Supertonic));
+        assert_eq!(config.korean_engine, TtsEngine::Supertonic);
+        assert_eq!(config.companion_voice, None);
+        let config = apply(BriefingSetting::EnglishEngine(TtsEngine::Ming));
+        assert_eq!(config.english_voice, "rotate");
+        apply(BriefingSetting::EnglishVoice("UK_George".into()));
+        let config = apply(BriefingSetting::EnglishEngine(TtsEngine::Ming));
+        assert_eq!(config.english_voice, "UK_George");
+    }
+
     #[test]
     fn companion_voice_is_fixed_only_for_a_known_voice() {
         let parse = |json: &str| {
