@@ -249,12 +249,7 @@ impl<'a> Diagnostics<'a> {
         let configuration = VoxConfiguration::load(&self.paths.config_url);
         let manifest = InstallManifest::load(&self.paths.install_manifest_url).unwrap_or_default();
         let snapshot = self.status_with(&configuration, &manifest);
-        let process = match snapshot.process {
-            DaemonProcessState::Running => "실행 중",
-            DaemonProcessState::Missing => "없음",
-            DaemonProcessState::Stale => "오래된 pid",
-            DaemonProcessState::Invalid => "잘못된 pid",
-        };
+        let process = Self::process_label(snapshot.process);
         // 방해금지·마이크 연동으로 지금 올라가 있는 모드는 이유와 함께 보인다.
         let dnd_active = configuration.dnd_sync
             && crate::macos_dnd::MacosDnd::is_active(&self.paths.home).unwrap_or(false);
@@ -413,6 +408,44 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// 상태 표시줄용 한 줄(`vox status --line`). 데몬 연결 여부는 호출자가 소켓으로 확인해 넘긴다.
+    fn process_label(process: DaemonProcessState) -> &'static str {
+        match process {
+            DaemonProcessState::Running => "실행 중",
+            DaemonProcessState::Missing => "없음",
+            DaemonProcessState::Stale => "오래된 pid",
+            DaemonProcessState::Invalid => "잘못된 pid",
+        }
+    }
+
+    /// `vox ui` 상태 박스 줄: 데몬, 모델(저장소·준비 여부), 첫 소리 지연.
+    pub fn service_rows(&self) -> Vec<(&'static str, String)> {
+        let snapshot = self.status();
+        let socket = if !snapshot.socket_present {
+            "소켓 없음"
+        } else if snapshot.socket_reachable {
+            "소켓 응답"
+        } else {
+            "소켓 응답 없음"
+        };
+        let model = if snapshot.runtime_healthy {
+            "준비됨"
+        } else {
+            "준비 안 됨 — `vox init`을 실행해 주세요"
+        };
+        vec![
+            (
+                "데몬",
+                format!("{} · {socket}", Self::process_label(snapshot.process)),
+            ),
+            ("모델", crate::runtime_init::MLX_MODEL_REPO.to_string()),
+            ("", model.to_string()),
+            (
+                "첫 소리",
+                crate::latency_log::LatencyLog::status_value(&self.paths.latency_url),
+            ),
+        ]
+    }
+
     pub fn status_line(&self, daemon_reachable: bool) -> String {
         let effective = VoxConfiguration::load_effective(&self.paths.config_url, &self.paths.home);
         if !daemon_reachable {
@@ -1406,6 +1439,21 @@ mod tests {
         );
         crate::runtime_init::write_healthy_runtime_for_test(&home);
         assert_eq!(diagnostics.status_line(false), "vox 꺼짐");
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn service_rows_show_daemon_model_and_latency() {
+        let home = temporary_home();
+        let diagnostics = Diagnostics::with_process_check(&home, |_| false);
+        let rows = diagnostics.service_rows();
+        let labels: Vec<_> = rows.iter().map(|(label, _)| *label).collect();
+        assert_eq!(labels, ["데몬", "모델", "", "첫 소리"]);
+        assert_eq!(rows[0].1, "없음 · 소켓 없음");
+        assert_eq!(rows[1].1, crate::runtime_init::MLX_MODEL_REPO);
+        assert!(rows[2].1.contains("vox init"));
+        crate::runtime_init::write_healthy_runtime_for_test(&home);
+        assert_eq!(diagnostics.service_rows()[2].1, "준비됨");
         fs::remove_dir_all(&home).ok();
     }
 
