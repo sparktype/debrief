@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use vox_core::{
-    current_executable_url, session_mute::SessionMuteStore, CliMessages, ConfigurationCommands,
-    Control, Diagnostics, HookCommandRunner, HostSource, LiveMcpInstallRunner, McpServer,
-    PermissionRelay, PermissionRelayError, ProcessLaunchctlRunner, ResidentService,
-    ResidentServiceError, RuntimeInstaller, RuntimeInstallerError, ServiceStartResult,
-    UnixSocketClient, UnixSocketError, VoxCommand, VoxPaths,
+    current_executable_url, session_mute::SessionMuteStore, CliMessages, Control, Diagnostics,
+    HookCommandRunner, HostSource, LiveMcpInstallRunner, McpServer, PermissionRelay,
+    PermissionRelayError, ProcessLaunchctlRunner, ResidentService, ResidentServiceError,
+    RuntimeInstaller, RuntimeInstallerError, ServiceStartResult, UnixSocketClient, UnixSocketError,
+    VoxCommand, VoxPaths,
 };
 mod ui;
 
@@ -379,95 +379,11 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
                 0
             }
         }
-        VoxCommand::Mute(action) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_mute(action.as_deref(), home)?;
-            println!(
-                "{}",
-                if updated.muted {
-                    CliMessages::MUTED
-                } else {
-                    CliMessages::UNMUTED
-                }
-            );
-            Ok(())
-        }),
         VoxCommand::Session(action) => run_session(home, &action),
-        VoxCommand::Mode(action) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_mode(action.as_deref(), home)?;
-            if action.is_none() {
-                println!("{}", CliMessages::current_mode(updated.mode.as_str()));
-            } else {
-                println!("{}", CliMessages::mode_set(updated.mode.as_str()));
-            }
-            Ok(())
-        }),
-        VoxCommand::Companion(action) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_companion(action.as_deref(), home)?;
-            println!(
-                "{}",
-                if updated.companion_enabled {
-                    CliMessages::COMPANION_ON
-                } else {
-                    CliMessages::COMPANION_OFF
-                }
-            );
-            Ok(())
-        }),
-        VoxCommand::Dnd(action) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_dnd(action.as_deref(), home)?;
-            println!(
-                "{}",
-                if updated.dnd_sync {
-                    CliMessages::DND_ON
-                } else {
-                    CliMessages::DND_OFF
-                }
-            );
-            Ok(())
-        }),
-        VoxCommand::Mic(action) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_mic(action.as_deref(), home)?;
-            println!(
-                "{}",
-                if updated.mic_sync {
-                    CliMessages::MIC_ON
-                } else {
-                    CliMessages::MIC_OFF
-                }
-            );
-            Ok(())
-        }),
-        VoxCommand::VoiceList => {
-            println!("Qwen · {}", VoxCommand::english_voices().join(", "));
-            println!("rotate · vox voice는 세션마다 순환, vox english voice는 여성 4명 중 순환");
-            0
+        VoxCommand::MovedToUi => {
+            eprintln!("{}", CliMessages::MOVED_TO_UI);
+            64
         }
-        VoxCommand::VoicePreview(voice) => match request_voice_preview(home, voice) {
-            Ok(()) => 0,
-            Err(message) => {
-                eprintln!("{message}");
-                1
-            }
-        },
-        VoxCommand::Briefing(setting) => print_configuration_result(home, || {
-            ConfigurationCommands::apply_briefing(setting, home)?;
-            println!("설정을 저장했습니다. 현재 설정은 vox status로 확인하세요.");
-            Ok(())
-        }),
-        VoxCommand::English(action) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_english(action.as_deref(), home)?;
-            if updated.english {
-                println!("{}", CliMessages::english_on(updated.english_speed));
-            } else {
-                println!("{}", CliMessages::ENGLISH_OFF);
-            }
-            Ok(())
-        }),
-        VoxCommand::EnglishSpeed(value) => print_configuration_result(home, || {
-            let updated = ConfigurationCommands::apply_english_speed(&value, home)?;
-            println!("{}", CliMessages::english_speed_set(updated.english_speed));
-            Ok(())
-        }),
         VoxCommand::Hook { source } => {
             let Some(host) = (match source.as_str() {
                 "codex" => Some(HostSource::Codex),
@@ -522,44 +438,6 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             },
         ),
         VoxCommand::Daemon => unreachable!("handled in main() before run_command"),
-    }
-}
-
-fn print_configuration_result(
-    home: &std::path::Path,
-    body: impl FnOnce() -> Result<(), vox_core::ConfigurationCommandError>,
-) -> i32 {
-    match body() {
-        Ok(()) => 0,
-        Err(error) => match &error {
-            vox_core::ConfigurationCommandError::InvalidEnglishSpeed(raw) => {
-                eprintln!("{}", CliMessages::english_speed_invalid(raw));
-                64
-            }
-            vox_core::ConfigurationCommandError::CorruptConfig(_) => {
-                let _ = live_diagnostics(home).record_error(
-                    "config",
-                    "corrupt_config",
-                    &format!("{error:?}"),
-                );
-                eprintln!("설정 파일을 읽지 못했습니다. `~/.vox/config.json`의 JSON 형식을 확인해 주세요. (config/corrupt_config)");
-                1
-            }
-            _ => {
-                let _ = live_diagnostics(home).record_error(
-                    "config",
-                    "save_failed",
-                    &format!("{error:?}"),
-                );
-                eprintln!(
-                    "{}",
-                    CliMessages::config_save_failed(
-                        "`vox doctor`로 확인해 주세요. (config/save_failed)"
-                    )
-                );
-                1
-            }
-        },
     }
 }
 
