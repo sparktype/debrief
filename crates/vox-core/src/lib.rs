@@ -38,6 +38,7 @@ pub mod speech_lane;
 pub mod speech_queue;
 pub mod speech_request;
 pub mod tts_backend;
+pub mod tts_engine;
 pub mod unix_socket;
 pub mod voice_catalog;
 pub mod vox_command;
