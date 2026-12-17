@@ -429,7 +429,6 @@ impl<'a> RuntimeInit<'a> {
         }
         Ok(())
     }
-
 }
 
 /// 데몬이 소켓 없이 파킹할 때 남길 (component, code, message).

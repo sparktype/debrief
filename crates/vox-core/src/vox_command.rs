@@ -620,7 +620,10 @@ mod tests {
             parse(&["english", "voice", "list"]),
             Ok(VoxCommand::VoiceList)
         );
-        assert_eq!(apply(&["english", "voice", "rotate"]).english_voice, "rotate");
+        assert_eq!(
+            apply(&["english", "voice", "rotate"]).english_voice,
+            "rotate"
+        );
         for value in ["complex", "on", "off"] {
             let config = apply(&["briefing", "start", "always"]);
             assert!(config.briefing_start && config.briefing_start_always);
@@ -640,7 +643,10 @@ mod tests {
             crate::configuration::ConfigurationCommands::apply_briefing(setting, home.path())
                 .unwrap()
         };
-        assert_eq!(apply(&["voice", "ryan"]).companion_voice.as_deref(), Some("ryan"));
+        assert_eq!(
+            apply(&["voice", "ryan"]).companion_voice.as_deref(),
+            Some("ryan")
+        );
         assert_eq!(apply(&["voice", "rotate"]).companion_voice, None);
         assert_eq!(parse(&["voice"]), Ok(VoxCommand::VoiceList));
         assert_eq!(parse(&["voice", "list"]), Ok(VoxCommand::VoiceList));
