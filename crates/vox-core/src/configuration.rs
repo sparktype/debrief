@@ -92,13 +92,13 @@ pub struct VoxConfiguration {
     pub progress_interval_seconds: u64,
     #[serde(default = "default_english_level")]
     pub english_level: String,
-    #[serde(default)]
+    #[serde(default = "default_english_terms")]
     pub english_terms: bool,
     #[serde(default)]
     pub english_repeat: bool,
     #[serde(default)]
     pub english_bilingual: bool,
-    #[serde(default)]
+    #[serde(default = "default_shadowing_ms")]
     pub shadowing_ms: u64,
     /// Claude Code 채널 권한 중계(`vox allow|deny`). 호스트가 `--channels`로 이 서버를 골라야 동작한다. 기본 꺼짐.
     #[serde(default)]
@@ -141,7 +141,7 @@ fn default_mode() -> VoxMode {
 }
 
 fn default_briefing_style() -> String {
-    "summary".into()
+    "explain".into()
 }
 fn default_briefing_enabled() -> bool {
     true
@@ -154,7 +154,15 @@ fn default_english_level() -> String {
 }
 
 fn default_english_model() -> String {
-    "nano".into()
+    "qwen".into()
+}
+
+fn default_english_terms() -> bool {
+    true
+}
+
+fn default_shadowing_ms() -> u64 {
+    1800
 }
 
 fn default_english_voice() -> String {
@@ -232,10 +240,10 @@ impl Default for VoxConfiguration {
             briefing_resume: default_briefing_enabled(),
             progress_interval_seconds: default_progress_interval_seconds(),
             english_level: default_english_level(),
-            english_terms: false,
+            english_terms: default_english_terms(),
             english_repeat: false,
             english_bilingual: false,
-            shadowing_ms: 0,
+            shadowing_ms: default_shadowing_ms(),
             permission_relay: false,
             english: false,
             english_speed: default_english_speed(),

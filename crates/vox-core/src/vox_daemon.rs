@@ -1221,6 +1221,7 @@ mod tests {
         let config = VoxConfiguration {
             english: true,
             english_speed: 0.8,
+            english_model: "nano".into(),
             pronunciations: HashMap::from([("MCP".to_string(), "엠씨피".to_string())]),
             ..Default::default()
         };
@@ -1251,6 +1252,7 @@ mod tests {
                 english: true,
                 english_repeat: true,
                 shadowing_ms: 1000,
+                english_model: "nano".into(),
                 english_bilingual: true,
                 ..Default::default()
             },

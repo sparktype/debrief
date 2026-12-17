@@ -545,11 +545,15 @@ mod tests {
         let path = crate::paths::VoxPaths::for_home(home.path()).config_url;
         let original: VoxConfiguration =
             serde_json::from_str(r#"{"english":true,"englishSpeed":1.2}"#).unwrap();
-        assert_eq!(original.briefing_style, "summary");
+        assert_eq!(original.briefing_style, "explain");
         assert!(original.briefing_start && original.briefing_resume);
         assert_eq!(original.progress_interval_seconds, 90);
         assert_eq!(original.english_level, "B1");
-        assert_eq!(original.english_model, "nano");
+        assert_eq!(original.english_model, "qwen");
+        assert!(original.english_terms);
+        assert_eq!(original.shadowing_ms, 1800);
+        assert_eq!(VoxConfiguration::default().english_model, "qwen");
+        assert!(!VoxConfiguration::default().english);
         assert_eq!(
             parse(&["english", "voice", "preview", "vivian"]),
             Ok(VoxCommand::EnglishVoicePreview("vivian".into()))

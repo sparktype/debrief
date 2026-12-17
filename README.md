@@ -26,7 +26,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 - `uv`(Homebrew 설치는 자동, 첫 `vox init`에 패키지·모델 다운로드와 약 6GB 여유 공간)
 - 소스 설치에는 Rust 툴체인(`rustup`)
 
-이 체크아웃의 버전은 `0.10.0`입니다.
+이 체크아웃의 버전은 `0.11.0`입니다.
 
 ## 설치
 
@@ -147,7 +147,7 @@ vox uninstall [--codex] [--claude] [--grok] [--gemini]
 `vox status`는 데몬이 내려가 있어도 종료 코드 0입니다.
 
 ```text
-vox 0.10.0
+vox 0.11.0
 
 서비스
   프로세스      실행 중
@@ -201,13 +201,13 @@ Claude와 Codex가 현재 대화에서 직접 문장을 작성하고 MCP `speak`
 | 작업 시작 | 복잡한 요청이면 목표와 핵심 제약을 먼저 설명합니다. `complex`와 `on`은 같은 설정입니다 | 매번 요청하려면 `vox briefing start always`, 끄려면 `vox briefing start off` |
 | 진행 중 | 중요한 발견이나 장애가 있을 때만 알립니다. 한 턴 안에서 진행 알림 간격은 기본 90초입니다 | `vox briefing progress 120` 또는 `0`으로 끄기 |
 | 자동 압축 후 | 다음 사용자 입력에서 같은 작업을 이어갈 때 시작 설명 대신 확인된 진행 상황과 다음 단계를 한 번 요청합니다 | `vox briefing resume off` |
-| 작업 종료 | 기본 `summary`는 결과와 다음 행동, `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | `vox briefing learn` |
+| 작업 종료 | `summary`는 결과와 다음 행동, 기본 `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | `vox briefing learn` |
 
 추가 브리핑은 도우미가 켜진 normal·verbose 모드에서 요청합니다. 시작·복원·진행 발화가 있어도 최종 브리핑은 별도로 요청합니다. 설정 파일 키는 `briefingStart`, `briefingStartAlways`, `briefingResume`, `progressIntervalSeconds`, `briefingStyle`입니다.
 
 ### 영어 듣기와 쉐도잉
 
-영어 모델의 기본값은 기존 설정과 같은 Nano입니다. 로컬 Qwen의 감정과 어조를 사용하려면 다음과 같이 설정합니다.
+영어 모델의 기본값은 로컬 Qwen이라 감정과 어조가 그대로 전달됩니다. 목소리는 다음과 같이 고릅니다.
 
 ```sh
 vox english on
@@ -223,15 +223,15 @@ Qwen 영어 도우미와 훅 알림에는 `englishVoice`를 사용합니다. 작
 ```sh
 vox english on
 vox english level A2       # A2, B1(기본), B2
-vox english terms on       # 관련 기술 용어 하나를 쉬운 영어로 설명
+vox english terms on       # 관련 기술 용어 하나를 쉬운 영어로 설명(기본 켜짐)
 vox english repeat on      # 영어 문장마다 같은 음성을 한 번 더 재생
 vox english bilingual on   # 영어 다음에 한국어 번역 재생
-vox english shadowing 1800 # 문장 사이에 최소 1.8초 확보
+vox english shadowing 1800 # 문장 사이에 최소 1.8초 확보(기본값)
 ```
 
 영어 듣기는 기본 꺼짐입니다. 수준과 용어 설명은 호스트 모델에 전달하는 지침입니다. 반복·영한 재생·추가 쉼은 메인 도우미 브리핑에 적용하며 결정 요청은 제외합니다. 영한 모드에서는 모델이 한 요청의 첫 줄에 영어, 다음 줄에 한국어 번역을 작성합니다. 번역이 없으면 원문만 재생합니다. 반복과 영한 재생을 함께 켜면 영어 문장별로 두 번 읽은 뒤 한국어를 한 번 읽습니다.
 
-설정 키는 `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs`입니다. 추가 옵션은 기본 꺼짐이며 쉼은 0~5000ms입니다. `vox english off`는 학습 설정을 보존합니다.
+설정 키는 `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs`입니다. 용어 설명은 기본 켜짐, 반복과 영한 재생은 기본 꺼짐이며 쉼은 0~5000ms(기본 1800)입니다. `vox english off`는 학습 설정을 보존합니다.
 
 ### 모드
 
@@ -300,7 +300,7 @@ vox status
 | `voiceSpeeds` | 역할별 속도. 비어 있으면 요청의 `speed` | 설치가 비워 둡니다 |
 | `earcons` | 결정 대기·주의·실패·완료 알림 앞의 짧은 효과음. 기본 켜짐, 음소거면 나지 않습니다. 45초를 넘긴 도우미 발화를 버릴 때도 완료음을 한 번 냅니다. 결정 대기·다시 듣기·작업 레인은 내지 않습니다 | 설정 파일에서 `"earcons": false` |
 | `micSync` | 다른 앱이 마이크를 쓰는 동안(통화·회의) 유효 모드를 최소 quiet로 올립니다. 녹음하지 않고 사용 여부만 읽습니다(macOS 14.2+). 기본 꺼짐 | `vox mic on` |
-| `english` · `englishSpeed` | 영어 듣기 모드. `englishModel`(nano 또는 qwen)에 따라 브리핑과 고정 알림을 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. `vox init`으로 Nano를 받을 때까지 Qwen으로 읽습니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
+| `english` · `englishSpeed` | 영어 듣기 모드. `englishModel`(qwen 기본 또는 nano)에 따라 브리핑과 고정 알림을 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. `vox init`으로 Nano를 받을 때까지 Qwen으로 읽습니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
 | `companionVoice` | 도우미 목소리를 하나로 고정합니다(Qwen3-TTS 화자 또는 `F1`–`M5`). 고정하면 세션마다 돌지 않고 훅 알림도 같은 목소리입니다. 비어 있거나 모르는 이름이면 지금처럼 세션마다 순환합니다 | 설정 파일에서 `"companionVoice": "ryan"` |
 | `nightWhisper` | night 모드에서 Qwen3-TTS `instruct`에 속삭이는 부드러운 전달 지시를 합칩니다. 기본 꺼짐 | 설정 파일에서 `"nightWhisper": true` |
 | `briefingReminder` | 에이전트가 말없이 `longTurnSeconds` 넘게 걸린 턴을 끝내려 하면 Stop 훅이 한 번 되돌려 `speak` 브리핑을 요청합니다(Claude와 Grok은 `additionalContext`, Codex는 `decision: block`). 되돌린 뒤에도 말하지 않으면 기존 완료 알림이 나옵니다. quiet·night·음소거에서는 되돌리지 않습니다. 모델 호출이 한 번 늘어서 기본 꺼짐 | 설정 파일에서 `"briefingReminder": true` |

@@ -53,7 +53,7 @@ fn codex_native_hooks_keep_the_fixed_voice_and_session_in_compact_prompt_output(
     }
     // Includes a real UUID and the default mode guidance, not just a short test id.
     assert!(
-        prompt.chars().count() < 360,
+        prompt.chars().count() < 400,
         "{}: {prompt}",
         prompt.chars().count()
     );
@@ -240,6 +240,7 @@ fn both_hosts_follow_style_language_and_silence_settings() {
                     english_level: "A2".into(),
                     english_terms: true,
                     english_bilingual: true,
+                    english_model: "nano".into(),
                     ..Default::default()
                 },
             );
