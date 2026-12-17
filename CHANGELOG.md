@@ -3,6 +3,13 @@
 이 프로젝트의 주요 변경 사항을 버전별로 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [Unreleased]
+
+### 추가
+- `vox english model <qwen|nano>`로 영어 듣기 모델을 고릅니다. 기본값은 기존과 같은 Nano입니다. Qwen을 고르면 감정과 어조가 그대로 전달되고, 별도 어조가 없는 중립 도우미 안내는 활기차게 읽습니다.
+- `vox english voice <이름|rotate|list>`와 `vox english voice preview <이름>`으로 Qwen 영어 목소리를 고정·순환·미리 듣습니다.
+- `vox briefing start always`로 간단한 요청에도 시작 브리핑을 요청합니다. `complex`와 `on`은 기존 동작입니다.
+
 ## [0.10.0] - 2026-12-17
 
 기존 vox 사용자는 `brew upgrade sparktype/tap/vox` 후 `vox install`로 스킬과 훅을 갱신하고 호스트를 다시 여세요. 처음 설치할 때는 `brew install sparktype/tap/vox`, `vox init`, `vox install` 순서로 실행합니다. debrief 사용자는 [이전 안내](https://github.com/sparktype/vox/blob/v0.10.0/README.md#기존-설치에서-vox로-옮기기)를 먼저 확인하세요.

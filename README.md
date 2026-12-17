@@ -2,7 +2,7 @@
 
 ![vox. 에이전트가 고른 문장을 이 Mac에서 읽습니다. Codex, Claude Code, Grok이 speak로 넘기면 로컬 데몬이 Qwen3-TTS 1.7B CustomVoice로 재생합니다.](docs/images/banner.png)
 
-Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에서 읽어 주는 TTS입니다. Rust 바이너리가 `LaunchAgent`로 상주하고, `vox init`이 준비하는 MLX 추론 워커가 기본 발화에 **Qwen3-TTS 1.7B CustomVoice**, 영어 듣기 모드에 **MOSS-TTS-Nano의 Bella**를 사용합니다. 에이전트는 MCP `speak`로 말합니다.
+Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에서 읽어 주는 TTS입니다. Rust 바이너리가 `LaunchAgent`로 상주하고, `vox init`이 준비하는 MLX 추론 워커가 기본 발화에 **Qwen3-TTS 1.7B CustomVoice**, 영어 듣기 모드에는 **Qwen3-TTS** 또는 **MOSS-TTS-Nano의 Bella**를 사용합니다. 에이전트는 MCP `speak`로 말합니다.
 
 ## 하는 일
 
@@ -124,9 +124,13 @@ vox companion [on|off|toggle]
 vox dnd [on|off|toggle]
 vox mic [on|off|toggle]
 vox briefing <summary|explain|learn|review>
-vox briefing <start|resume> <on|off>
+vox briefing start <always|complex|on|off>
+vox briefing resume <on|off>
 vox briefing progress <초>
 vox english [on|off|toggle|speed <0.7-2.0>]
+vox english model <qwen|nano>
+vox english voice <이름|rotate|list>
+vox english voice preview <이름>
 vox english level <A2|B1|B2>
 vox english <terms|repeat|bilingual> <on|off>
 vox english shadowing <0-5000>
@@ -194,14 +198,27 @@ Claude와 Codex가 현재 대화에서 직접 문장을 작성하고 MCP `speak`
 
 | 시점 | 기본 동작 | 변경 예 |
 |---|---|---|
-| 작업 시작 | 복잡한 요청이면 목표와 핵심 제약을 먼저 설명합니다. 간단한 요청은 건너뜁니다 | `vox briefing start off` |
+| 작업 시작 | 복잡한 요청이면 목표와 핵심 제약을 먼저 설명합니다. `complex`와 `on`은 같은 설정입니다 | 매번 요청하려면 `vox briefing start always`, 끄려면 `vox briefing start off` |
 | 진행 중 | 중요한 발견이나 장애가 있을 때만 알립니다. 한 턴 안에서 진행 알림 간격은 기본 90초입니다 | `vox briefing progress 120` 또는 `0`으로 끄기 |
 | 자동 압축 후 | 다음 사용자 입력에서 같은 작업을 이어갈 때 시작 설명 대신 확인된 진행 상황과 다음 단계를 한 번 요청합니다 | `vox briefing resume off` |
 | 작업 종료 | 기본 `summary`는 결과와 다음 행동, `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | `vox briefing learn` |
 
-추가 브리핑은 도우미가 켜진 normal·verbose 모드에서 요청합니다. 시작·복원·진행 발화가 있어도 최종 브리핑은 별도로 요청합니다. 설정 파일 키는 `briefingStart`, `briefingResume`, `progressIntervalSeconds`, `briefingStyle`입니다.
+추가 브리핑은 도우미가 켜진 normal·verbose 모드에서 요청합니다. 시작·복원·진행 발화가 있어도 최종 브리핑은 별도로 요청합니다. 설정 파일 키는 `briefingStart`, `briefingStartAlways`, `briefingResume`, `progressIntervalSeconds`, `briefingStyle`입니다.
 
 ### 영어 듣기와 쉐도잉
+
+영어 모델의 기본값은 기존 설정과 같은 Nano입니다. 로컬 Qwen의 감정과 어조를 사용하려면 다음과 같이 설정합니다.
+
+```sh
+vox english on
+vox english voice vivian          # Qwen 선택과 목소리 고정을 함께 적용
+vox english voice list
+vox english voice preview serena  # 설정을 바꾸지 않고 작업 레인에서 한 문장 재생
+```
+
+`vox english voice rotate`는 세션 순서에 따라 Vivian, Serena, Sohee, Ono Anna 중 한 명을 배정합니다. `vox english model nano`로 Bella를 사용하고 `vox english model qwen`으로 돌아오면 마지막 Qwen 선택을 유지합니다. 모델 선택과 영어 듣기 켜기는 독립적입니다.
+
+Qwen 영어 도우미와 훅 알림에는 `englishVoice`를 사용합니다. 작업 레인의 명시적인 화자와 영한 번역의 한국어 화자는 유지합니다. normal·verbose 모드에서 별도 어조가 없는 중립 도우미 안내는 활기차게 읽습니다. 결정 요청은 예외이며, 에이전트가 지정한 우려·안도 등의 감정은 그대로 전달합니다. 합성과 미리 듣기는 이 Mac에서 처리합니다.
 
 ```sh
 vox english on
@@ -283,7 +300,7 @@ vox status
 | `voiceSpeeds` | 역할별 속도. 비어 있으면 요청의 `speed` | 설치가 비워 둡니다 |
 | `earcons` | 결정 대기·주의·실패·완료 알림 앞의 짧은 효과음. 기본 켜짐, 음소거면 나지 않습니다. 45초를 넘긴 도우미 발화를 버릴 때도 완료음을 한 번 냅니다. 결정 대기·다시 듣기·작업 레인은 내지 않습니다 | 설정 파일에서 `"earcons": false` |
 | `micSync` | 다른 앱이 마이크를 쓰는 동안(통화·회의) 유효 모드를 최소 quiet로 올립니다. 녹음하지 않고 사용 여부만 읽습니다(macOS 14.2+). 기본 꺼짐 | `vox mic on` |
-| `english` · `englishSpeed` | 영어 듣기 모드. 브리핑·고정 알림을 Nano의 Bella로 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. `vox init`으로 Nano를 받을 때까지 Qwen으로 읽습니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
+| `english` · `englishSpeed` | 영어 듣기 모드. `englishModel`(nano 또는 qwen)에 따라 브리핑과 고정 알림을 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. `vox init`으로 Nano를 받을 때까지 Qwen으로 읽습니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
 | `companionVoice` | 도우미 목소리를 하나로 고정합니다(Qwen3-TTS 화자 또는 `F1`–`M5`). 고정하면 세션마다 돌지 않고 훅 알림도 같은 목소리입니다. 비어 있거나 모르는 이름이면 지금처럼 세션마다 순환합니다 | 설정 파일에서 `"companionVoice": "ryan"` |
 | `nightWhisper` | night 모드에서 Qwen3-TTS `instruct`에 속삭이는 부드러운 전달 지시를 합칩니다. 기본 꺼짐 | 설정 파일에서 `"nightWhisper": true` |
 | `briefingReminder` | 에이전트가 말없이 `longTurnSeconds` 넘게 걸린 턴을 끝내려 하면 Stop 훅이 한 번 되돌려 `speak` 브리핑을 요청합니다(Claude와 Grok은 `additionalContext`, Codex는 `decision: block`). 되돌린 뒤에도 말하지 않으면 기존 완료 알림이 나옵니다. quiet·night·음소거에서는 되돌리지 않습니다. 모델 호출이 한 번 늘어서 기본 꺼짐 | 설정 파일에서 `"briefingReminder": true` |

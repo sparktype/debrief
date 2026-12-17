@@ -436,6 +436,37 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             );
             Ok(())
         }),
+        VoxCommand::EnglishVoiceList => {
+            println!("Qwen · {}", VoxCommand::english_voices().join(", "));
+            println!("rotate · 세션마다 여성 목소리 4개 중 하나를 고정");
+            0
+        }
+        VoxCommand::EnglishVoicePreview(voice) => {
+            let paths = VoxPaths::for_home(home);
+            let config = vox_core::VoxConfiguration::load(&paths.config_url);
+            if !config.english || config.english_model != "qwen" {
+                eprintln!(
+                    "미리 듣기는 vox english on 및 vox english model qwen 설정이 필요합니다."
+                );
+                return 1;
+            }
+            if config.muted {
+                eprintln!("음소거 중입니다.");
+                return 1;
+            }
+            let mut request = vox_core::install_chime::InstallChime::request(true);
+            request.cue = None;
+            request.envelope.voice = voice;
+            request.envelope.text =
+                "Good morning! Let's take a look at your project and plan the next step.".into();
+            match UnixSocketClient::new(paths.socket_url).submit(&request) {
+                Ok(()) => 0,
+                Err(_) => {
+                    eprintln!("미리 듣기를 요청하지 못했습니다. vox doctor로 연결을 확인하세요.");
+                    1
+                }
+            }
+        }
         VoxCommand::Briefing(setting) => print_configuration_result(home, || {
             ConfigurationCommands::apply_briefing(setting, home)?;
             println!("설정을 저장했습니다. 현재 설정은 vox status로 확인하세요.");

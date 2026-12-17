@@ -329,7 +329,13 @@ impl<'a> Diagnostics<'a> {
                 format!(
                     "{} · 시작 {} · 압축 후 {} · 진행 {}",
                     configuration.briefing_style,
-                    on_off(configuration.briefing_start),
+                    if !configuration.briefing_start {
+                        "꺼짐"
+                    } else if configuration.briefing_start_always {
+                        "매번"
+                    } else {
+                        "복잡한 작업"
+                    },
                     on_off(configuration.briefing_resume),
                     match configuration.progress_interval_seconds {
                         0 => on_off(false).to_string(),
@@ -347,6 +353,14 @@ impl<'a> Diagnostics<'a> {
                     on_off(configuration.english_bilingual),
                     configuration.shadowing_ms.min(5000)
                 ),
+            ),
+            (
+                "영어 음성",
+                if configuration.english_model == "qwen" {
+                    format!("Qwen · {}", configuration.english_voice)
+                } else {
+                    "Nano · Bella".into()
+                },
             ),
             (
                 "영어 듣기",

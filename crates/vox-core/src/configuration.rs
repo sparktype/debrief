@@ -83,6 +83,8 @@ pub struct VoxConfiguration {
     pub briefing_style: String,
     #[serde(default = "default_briefing_enabled")]
     pub briefing_start: bool,
+    #[serde(default)]
+    pub briefing_start_always: bool,
     #[serde(default = "default_briefing_enabled")]
     pub briefing_resume: bool,
     /// 주요 진행 상황을 알리는 최소 간격. 0이면 진행 알림을 끈다.
@@ -107,6 +109,10 @@ pub struct VoxConfiguration {
     /// 영어 듣기 모드의 재생 빠르기(엔진 허용 범위 0.7–2.0).
     #[serde(default = "default_english_speed")]
     pub english_speed: f64,
+    #[serde(default = "default_english_model")]
+    pub english_model: String,
+    #[serde(default = "default_english_voice")]
+    pub english_voice: String,
     /// TTS 합성 단계 수 설정(하위 호환용; Qwen3-TTS 백엔드에서는 선택적으로 무시될 수 있음). 2–16 밖이면 기본 8.
     #[serde(default = "default_synthesis_steps")]
     pub synthesis_steps: i64,
@@ -145,6 +151,14 @@ fn default_progress_interval_seconds() -> u64 {
 }
 fn default_english_level() -> String {
     "B1".into()
+}
+
+fn default_english_model() -> String {
+    "nano".into()
+}
+
+fn default_english_voice() -> String {
+    "vivian".into()
 }
 
 fn default_english_speed() -> f64 {
@@ -214,6 +228,7 @@ impl Default for VoxConfiguration {
             briefing_reminder: false,
             briefing_style: default_briefing_style(),
             briefing_start: default_briefing_enabled(),
+            briefing_start_always: false,
             briefing_resume: default_briefing_enabled(),
             progress_interval_seconds: default_progress_interval_seconds(),
             english_level: default_english_level(),
@@ -224,6 +239,8 @@ impl Default for VoxConfiguration {
             permission_relay: false,
             english: false,
             english_speed: default_english_speed(),
+            english_model: default_english_model(),
+            english_voice: default_english_voice(),
             synthesis_steps: default_synthesis_steps(),
             prosody_punctuation: true,
             night_whisper: false,
@@ -235,6 +252,9 @@ impl Default for VoxConfiguration {
 impl VoxConfiguration {
     /// 허용된 목소리 ID면 그대로, 아니면 None(세션 순환).
     pub fn fixed_companion_voice(&self) -> Option<String> {
+        if self.english && self.english_model == "qwen" && self.english_voice == "rotate" {
+            return None;
+        }
         self.companion_voice.clone().filter(|voice| {
             crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(voice.as_str())
         })
@@ -400,6 +420,9 @@ pub enum ConfigurationCommandError {
 pub enum BriefingSetting {
     Style(String),
     Start(bool),
+    StartAlways,
+    EnglishModel(String),
+    EnglishVoice(String),
     Resume(bool),
     Progress(u64),
     Level(String),
@@ -420,7 +443,19 @@ impl ConfigurationCommands {
         let mut config = VoxConfiguration::load_strict(&url)?;
         match setting {
             BriefingSetting::Style(style) => config.briefing_style = style,
-            BriefingSetting::Start(on) => config.briefing_start = on,
+            BriefingSetting::Start(on) => {
+                config.briefing_start = on;
+                config.briefing_start_always = false;
+            }
+            BriefingSetting::StartAlways => {
+                config.briefing_start = true;
+                config.briefing_start_always = true;
+            }
+            BriefingSetting::EnglishModel(model) => config.english_model = model,
+            BriefingSetting::EnglishVoice(voice) => {
+                config.english_model = "qwen".into();
+                config.english_voice = voice;
+            }
             BriefingSetting::Resume(on) => config.briefing_resume = on,
             BriefingSetting::Progress(seconds) => config.progress_interval_seconds = seconds,
             BriefingSetting::Level(level) => config.english_level = level,

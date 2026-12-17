@@ -209,6 +209,22 @@ static AGENT_CATEGORIES: LazyLock<HashMap<&'static str, &'static str>> = LazyLoc
 });
 
 impl VoiceCatalog {
+    // 기존 세션 순서를 재사용해 같은 세션의 영어 도우미 목소리를 유지한다.
+    pub(crate) fn english_companion_voice<'a>(configured: &'a str, session_voice: &str) -> &'a str {
+        if configured == "rotate" {
+            let index = crate::session_voice_rotation::SessionVoiceRotation::ORDER
+                .iter()
+                .position(|id| *id == session_voice)
+                .unwrap_or(0);
+            let voices = ["vivian", "serena", "sohee", "ono_anna"];
+            voices[index % voices.len()]
+        } else if crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(configured) {
+            configured
+        } else {
+            "vivian"
+        }
+    }
+
     pub fn allowed_voice_ids() -> &'static std::collections::HashSet<String> {
         &ALLOWED_VOICE_IDS
     }

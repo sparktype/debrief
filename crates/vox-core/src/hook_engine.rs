@@ -104,7 +104,14 @@ impl<'a> HookEngine<'a> {
         if resume && config.briefing_resume {
             context.push_str(" After compaction, if continuing this task, first use phase=resume once for verified progress and next step. Skip unrelated tasks.");
         } else if config.briefing_start {
-            context.push_str(" Complex tasks: phase=start with goal + constraint.");
+            context.push_str(if config.briefing_start_always {
+                " Every user prompt, even simple ones: call speak once with phase=start before other tools or answering. State the goal and any constraint."
+            } else {
+                " Complex tasks: phase=start with goal + constraint."
+            });
+        }
+        if config.english && config.english_model == "qwen" {
+            context.push_str(" Match emotion to context. Use a friendly, energetic tone for routine updates, calm or concerned for serious news.");
         }
         if config.progress_interval_seconds > 0 {
             context.push_str(&format!(
@@ -561,6 +568,12 @@ impl<'a> HookEngine<'a> {
                     .flatten()
             })
             .unwrap_or_else(|| "F1".to_string());
+        let voice = if self.configuration.english && self.configuration.english_model == "qwen" {
+            VoiceCatalog::english_companion_voice(&self.configuration.english_voice, &voice)
+                .to_owned()
+        } else {
+            voice
+        };
         let notice = SpeechRequest {
             envelope: SpeechEnvelope {
                 v: 1,

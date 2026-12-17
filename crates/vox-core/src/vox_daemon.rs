@@ -11,6 +11,7 @@ use crate::speech_queue::{QueueDecision, SpeechQueue};
 use crate::speech_request::SpeechRequest;
 use crate::tts_backend::{PcmBuffer, TtsBackend};
 use crate::unix_socket::{is_recoverable_accept_error, UnixSocketError};
+use crate::voice_catalog::VoiceCatalog;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -360,7 +361,9 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                         request.envelope.speed,
                     )
                 };
+                let use_qwen = current.english && current.english_model == "qwen";
                 let effective_emotion = match request.lane {
+                    SpeechLane::Work if use_qwen && !request.decision => request.emotion,
                     SpeechLane::Work => {
                         if request.decision {
                             SpeechEmotion::Urgent
@@ -454,8 +457,28 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                             } else {
                                 request.envelope.speed
                             };
+                            let qwen_english = english && use_qwen;
+                            let voice = if qwen_english && request.lane == SpeechLane::Companion {
+                                VoiceCatalog::english_companion_voice(
+                                    &current.english_voice,
+                                    &request.envelope.voice,
+                                )
+                            } else {
+                                &request.envelope.voice
+                            };
+                            // 명시한 감정·말투, 결정 요청, 조용한 모드를 기본 활기보다 우선한다.
+                            let lively = qwen_english
+                                && request.lane == SpeechLane::Companion
+                                && !request.decision
+                                && matches!(current.mode, VoxMode::Normal | VoxMode::Verbose)
+                                && effective_tone.is_none()
+                                && effective_emotion == SpeechEmotion::Neutral;
                             let instruct = EmotionProsody::build_instruct(
-                                effective_emotion,
+                                if lively {
+                                    SpeechEmotion::Excited
+                                } else {
+                                    effective_emotion
+                                },
                                 effective_tone,
                                 speed,
                                 whisper,
@@ -465,10 +488,10 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                             let mut sentence = Vec::new();
                             backend.synthesize_sentences_for_mode(
                                 text,
-                                &request.envelope.voice,
+                                voice,
                                 speed,
                                 Some(&instruct),
-                                english,
+                                english && !qwen_english,
                                 &mut |buffer| {
                                     if learning && english && current.english_repeat {
                                         if !buffer.continues_sentence
@@ -554,6 +577,7 @@ mod tests {
         speeds: Mutex<Vec<f64>>,
         instructs: Mutex<Vec<Option<String>>>,
         english_modes: Mutex<Vec<bool>>,
+        voices: Mutex<Vec<String>>,
     }
     impl RecordingBackend {
         fn new(failing_text: Option<&str>) -> Self {
@@ -563,6 +587,7 @@ mod tests {
                 speeds: Mutex::new(Vec::new()),
                 instructs: Mutex::new(Vec::new()),
                 english_modes: Mutex::new(Vec::new()),
+                voices: Mutex::new(Vec::new()),
             }
         }
         fn speeds(&self) -> Vec<f64> {
@@ -592,6 +617,7 @@ mod tests {
             sink: &mut dyn FnMut(PcmBuffer) -> bool,
         ) -> Result<(), crate::tts_backend::TtsBackendError> {
             self.english_modes.lock().unwrap().push(english);
+            self.voices.lock().unwrap().push(voice.into());
             self.synthesize_sentences_with_style(text, voice, speed, instruct, sink)
         }
 
@@ -1130,6 +1156,64 @@ mod tests {
         assert!(entry.first_sound_ms >= entry.synth_first_ms.min(entry.queue_ms));
         daemon.shutdown();
         std::fs::remove_dir_all(url.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn qwen_english_keeps_learning_and_emotion_without_nano() {
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            RecordingBackend::new(None),
+            RecordingAudio::new(None),
+            || VoxConfiguration {
+                english: true,
+                english_model: "qwen".into(),
+                english_voice: "vivian".into(),
+                english_bilingual: true,
+                english_repeat: true,
+                english_speed: 1.0,
+                ..Default::default()
+            },
+            None,
+        );
+        daemon.submit(request(SpeechPriority::Main, "Ready.\n준비됐어요.", 0.5));
+        daemon.audio.wait_until_count(3);
+        let mut warning = request(SpeechPriority::Main, "Build failed.", 0.5);
+        warning.emotion = SpeechEmotion::Concerned;
+        daemon.submit(warning);
+        daemon.audio.wait_until_count(5);
+        daemon.shutdown();
+        assert_eq!(*daemon.backend.english_modes.lock().unwrap(), [false; 3]);
+        assert_eq!(
+            *daemon.backend.voices.lock().unwrap(),
+            ["vivian", "F1", "vivian"]
+        );
+        assert_eq!(daemon.backend.speeds(), [1.0, 0.93, 1.0]);
+        let prompts = daemon.backend.instructs();
+        assert!(prompts[0].as_ref().unwrap().contains("energetic"));
+        assert!(prompts[2].as_ref().unwrap().contains("concern"));
+        assert_eq!(daemon.audio.buffers.lock().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn english_rotation_follows_session_and_invalid_config_falls_back() {
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("rotate", "F1"),
+            "vivian"
+        );
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("rotate", "F2"),
+            "serena"
+        );
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("rotate", "M2"),
+            "sohee"
+        );
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("invalid", "F1"),
+            "vivian"
+        );
+        assert_eq!(VoiceCatalog::english_companion_voice("ryan", "F1"), "ryan");
     }
 
     #[test]

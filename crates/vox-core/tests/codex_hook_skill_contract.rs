@@ -158,6 +158,7 @@ fn both_hosts_restore_once_after_automatic_compaction_and_ignore_interrupted_sto
             &store,
             VoxConfiguration {
                 briefing_reminder: true,
+                briefing_start_always: true,
                 ..Default::default()
             },
         );
@@ -169,14 +170,15 @@ fn both_hosts_restore_once_after_automatic_compaction_and_ignore_interrupted_sto
             engine.handle_at(&HookAdapter::decode(&input, host).unwrap(), host, now)
         };
         let prompt = |now| context(&run("UserPromptSubmit", "", now).stdout, "UserPromptSubmit");
-        assert!(prompt(1).contains("phase=start"));
+        let first = prompt(1);
+        assert!(first.contains("phase=start") && first.contains("before other tools"));
         run("PostCompact", "manual", 2);
         assert!(!prompt(3).contains("phase=resume"));
         run("PostCompact", "auto", 4);
         let restored = prompt(5);
         assert!(restored.contains("phase=resume") && !restored.contains("phase=start"));
         assert!(restored.contains("phase=progress") && restored.contains("phase=final"));
-        assert!(!prompt(6).contains("phase=resume"));
+        assert!(prompt(6).contains("phase=start"));
         if host == HostSource::Codex {
             run("Interrupt", "", 90);
             let stop = run("Stop", "", 91);
@@ -203,12 +205,36 @@ fn both_hosts_follow_style_language_and_silence_settings() {
                 name,
             )
         };
+        let expressive = VoxConfiguration {
+            english: true,
+            english_model: "qwen".into(),
+            ..Default::default()
+        };
+        let text = guidance("UserPromptSubmit", expressive.clone());
+        for part in [
+            "Complex tasks",
+            "Match emotion",
+            "energetic",
+            "serious news",
+        ] {
+            assert!(text.contains(part), "{text}");
+        }
+        let quiet = guidance(
+            "UserPromptSubmit",
+            VoxConfiguration {
+                mode: VoxMode::Quiet,
+                briefing_start_always: true,
+                ..expressive
+            },
+        );
+        assert!(!quiet.contains("phase=start") && !quiet.contains("energetic"));
         for (style, expected) in [("learn", "concept"), ("explain", "why"), ("review", "risk")] {
             let text = guidance(
                 "UserPromptSubmit",
                 VoxConfiguration {
                     briefing_style: style.into(),
                     briefing_start: false,
+                    briefing_start_always: true,
                     progress_interval_seconds: 0,
                     english: true,
                     english_level: "A2".into(),
@@ -221,6 +247,7 @@ fn both_hosts_follow_style_language_and_silence_settings() {
                 assert!(text.contains(part), "{text}");
             }
             assert!(!text.contains("phase=start") && !text.contains("phase=progress"));
+            assert!(!text.contains("Match emotion"));
         }
         for name in ["SessionStart", "UserPromptSubmit", "SubagentStart"] {
             let text = guidance(

@@ -40,6 +40,8 @@ pub enum VoxCommand {
     Mic(Option<String>),
     English(Option<String>),
     EnglishSpeed(String),
+    EnglishVoiceList,
+    EnglishVoicePreview(String),
     Briefing(BriefingSetting),
     Skip {
         all: bool,
@@ -56,6 +58,16 @@ pub enum VoxCommand {
 }
 
 impl VoxCommand {
+    pub fn english_voices() -> Vec<&'static str> {
+        let mut voices: Vec<_> = crate::VoiceCatalog::allowed_voice_ids()
+            .iter()
+            .map(String::as_str)
+            .filter(|id| id.starts_with(char::is_lowercase))
+            .collect();
+        voices.sort_unstable();
+        voices
+    }
+
     fn parse_briefing(group: &str, key: &str, value: &str) -> Result<Self, CommandError> {
         let invalid = || CommandError::Usage(format!("invalid {group} {key} {value}"));
         let on = || match value {
@@ -64,7 +76,21 @@ impl VoxCommand {
             _ => Err(invalid()),
         };
         Ok(Self::Briefing(match (group, key) {
-            ("briefing", "start") => BriefingSetting::Start(on()?),
+            ("briefing", "start") => match value {
+                "always" => BriefingSetting::StartAlways,
+                "complex" | "on" => BriefingSetting::Start(true),
+                "off" => BriefingSetting::Start(false),
+                _ => return Err(invalid()),
+            },
+            ("english", "model") if matches!(value, "qwen" | "nano") => {
+                BriefingSetting::EnglishModel(value.into())
+            }
+            ("english", "voice") if value == "list" => return Ok(Self::EnglishVoiceList),
+            ("english", "voice")
+                if value == "rotate" || Self::english_voices().contains(&value) =>
+            {
+                BriefingSetting::EnglishVoice(value.into())
+            }
             ("briefing", "resume") => BriefingSetting::Resume(on()?),
             ("briefing", "progress") => {
                 BriefingSetting::Progress(value.parse().map_err(|_| invalid())?)
@@ -113,7 +139,11 @@ impl VoxCommand {
                 "  vox dnd [on|off|toggle]        방해금지 모드 연동\n",
                 "  vox mic [on|off|toggle]        마이크 사용 시 조용히 (녹음 없음)\n",
                 "  vox briefing <summary|explain|learn|review>  요약·설명·학습·검토 방식 선택\n",
-                "  vox briefing <start|resume> <on|off>       시작·압축 후 브리핑\n",
+                "  vox briefing start <always|complex|on|off>  매번·복잡한 작업(on)·꺼짐\n",
+                "  vox briefing resume <on|off>               압축 후 브리핑\n",
+                "  vox english model <qwen|nano>              로컬 영어 모델\n",
+                "  vox english voice <이름|rotate|list>       Qwen 목소리 선택·순환·목록\n",
+                "  vox english voice preview <이름>           Qwen 영어 목소리 미리 듣기\n",
                 "  vox briefing progress <초>                 진행 알림 최소 간격 (0은 꺼짐)\n",
                 "  vox english level <A2|B1|B2>               영어 듣기 수준\n",
                 "  vox english <terms|repeat|bilingual> <on|off>  용어 설명·반복·영한 재생\n",
@@ -255,6 +285,13 @@ impl VoxCommand {
                 )),
             },
             "english" => match tail {
+                [word, action, voice]
+                    if word == "voice"
+                        && action == "preview"
+                        && Self::english_voices().contains(&voice.as_str()) =>
+                {
+                    Ok(Self::EnglishVoicePreview(voice.clone()))
+                }
                 [word, value] if word == "speed" => Ok(VoxCommand::EnglishSpeed(value.clone())),
                 [key, value] => Self::parse_briefing(name, key, value),
                 _ => Ok(VoxCommand::English(Self::optional_choice(
@@ -512,12 +549,21 @@ mod tests {
         assert!(original.briefing_start && original.briefing_resume);
         assert_eq!(original.progress_interval_seconds, 90);
         assert_eq!(original.english_level, "B1");
+        assert_eq!(original.english_model, "nano");
+        assert_eq!(
+            parse(&["english", "voice", "preview", "vivian"]),
+            Ok(VoxCommand::EnglishVoicePreview("vivian".into()))
+        );
+        assert!(parse(&["english", "voice", "preview", "rotate"]).is_err());
+        assert_eq!(original.english_voice, "vivian");
+        assert!(!original.briefing_start_always);
         original.save(&path).unwrap();
         for args in [
             &["briefing", "explain"][..],
             &["briefing", "start", "off"],
             &["briefing", "resume", "off"],
             &["briefing", "progress", "0"],
+            &["english", "voice", "serena"],
             &["english", "level", "A2"],
             &["english", "terms", "on"],
             &["english", "repeat", "on"],
@@ -537,6 +583,8 @@ mod tests {
                 briefing_resume: false,
                 progress_interval_seconds: 0,
                 english_level: "A2".into(),
+                english_model: "qwen".into(),
+                english_voice: "serena".into(),
                 english_terms: true,
                 english_repeat: true,
                 english_bilingual: true,
@@ -547,11 +595,40 @@ mod tests {
     }
 
     #[test]
+    fn english_model_and_start_policies_switch_without_resetting_voice() {
+        let home = tempfile::tempdir().unwrap();
+        let apply = |args: &[&str]| {
+            let VoxCommand::Briefing(setting) = parse(args).unwrap() else {
+                panic!()
+            };
+            crate::configuration::ConfigurationCommands::apply_briefing(setting, home.path())
+                .unwrap()
+        };
+        assert_eq!(
+            parse(&["english", "voice", "list"]),
+            Ok(VoxCommand::EnglishVoiceList)
+        );
+        assert_eq!(apply(&["english", "voice", "rotate"]).english_model, "qwen");
+        assert_eq!(apply(&["english", "model", "nano"]).english_model, "nano");
+        assert_eq!(apply(&["english", "model", "qwen"]).english_voice, "rotate");
+        for value in ["complex", "on", "off"] {
+            let config = apply(&["briefing", "start", "always"]);
+            assert!(config.briefing_start && config.briefing_start_always);
+            let config = apply(&["briefing", "start", value]);
+            assert_eq!(config.briefing_start, value != "off");
+            assert!(!config.briefing_start_always);
+        }
+    }
+
+    #[test]
     fn briefing_commands_reject_invalid_settings() {
         for args in [
             &["briefing", "bad"][..],
             &["briefing", "start", "maybe"],
             &["briefing", "progress", "-1"],
+            &["english", "model", "remote"],
+            &["english", "voice", "F1"],
+            &["english", "voice", "unknown"],
             &["english", "level", "C2"],
             &["english", "shadowing", "5001"],
             &["english", "repeat", "invalid"],
