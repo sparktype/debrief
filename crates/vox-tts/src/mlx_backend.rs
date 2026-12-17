@@ -518,6 +518,10 @@ impl TtsBackend for MlxBackend {
                         if emitted || attempt == 1 {
                             break;
                         }
+                        // 다른 엔진이 워커를 죽였다면 다시 띄운 워커에서는 qwen으로 읽는다.
+                        if route.0 != TtsEngine::Qwen {
+                            route = (TtsEngine::Qwen, fallback_speaker);
+                        }
                     }
                 }
             }
@@ -617,7 +621,7 @@ while True:
             os._exit(1)
     if mode == "silent":
         continue
-    if mode == "crash_always":
+    if mode == "crash_always" or (mode == "crash_unless_qwen" and req.get("engine") != "qwen"):
         os._exit(1)
     if mode == "crash_once" and not os.path.exists(state):
         open(state, "w").write("x")
@@ -1008,6 +1012,29 @@ while True:
             .collect();
         assert_eq!(engines, ["ming", "qwen"]);
         assert!(got > 0);
+    }
+
+    #[test]
+    fn engine_that_kills_the_worker_falls_back_to_qwen() {
+        let log = std::env::temp_dir().join(format!("vox-mlx-crash-{}.log", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        let (b, dir) = backend("crashengine", "crash_unless_qwen", &[("REQ_LOG", &log)]);
+        let mut cmd = Arc::try_unwrap(b.cmd).unwrap();
+        cmd.engine_dirs
+            .push((TtsEngine::Supertonic, dir.join("st")));
+        let b = MlxBackend::new(cmd);
+        let mut got = 0;
+        b.synthesize_sentences_on(TtsEngine::Supertonic, "hello", "F1", 1.0, None, &mut |_| {
+            got += 1;
+            true
+        })
+        .unwrap();
+        assert!(got > 0);
+        let engines: Vec<_> = first_requests(&log)
+            .iter()
+            .map(|r| r["engine"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(engines, ["supertonic", "qwen"]);
     }
 
     #[test]

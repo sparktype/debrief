@@ -27,8 +27,31 @@ pub struct VoiceCatalog;
 
 static ALLOWED_VOICE_IDS: LazyLock<std::collections::HashSet<String>> = LazyLock::new(|| {
     [
-        "sohee", "ryan", "aiden", "serena", "vivian", "uncle_fu", "ono_anna", "eric", "dylan",
-        "F1", "F2", "F3", "F4", "F5", "M1", "M2", "M3", "M4", "M5",
+        "sohee",
+        "ryan",
+        "aiden",
+        "serena",
+        "vivian",
+        "uncle_fu",
+        "ono_anna",
+        "eric",
+        "dylan",
+        "F1",
+        "F2",
+        "F3",
+        "F4",
+        "F5",
+        "M1",
+        "M2",
+        "M3",
+        "M4",
+        "M5",
+        // Ming 내장 목소리(영어). 다른 엔진에서는 TtsEngine::resolve_voice가 가까운 목소리로 바꾼다.
+        "US_Emma",
+        "US_James",
+        "UK_George",
+        "UK_Charlotte",
+        "US_Stella",
     ]
     .iter()
     .map(|s| s.to_string())
@@ -218,9 +241,7 @@ impl VoiceCatalog {
                 .unwrap_or(0);
             let voices = ["vivian", "serena", "sohee", "ono_anna"];
             voices[index % voices.len()]
-        } else if crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(configured)
-            || crate::tts_engine::TtsEngine::is_engine_voice(configured)
-        {
+        } else if crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(configured) {
             configured
         } else {
             "vivian"

@@ -266,7 +266,6 @@ impl VoxConfiguration {
         }
         self.companion_voice.clone().filter(|voice| {
             crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(voice.as_str())
-                || crate::tts_engine::TtsEngine::is_engine_voice(voice)
         })
     }
 
