@@ -3,7 +3,12 @@
 이 프로젝트의 주요 변경 사항을 버전별로 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
-## [Unreleased]
+## [0.11.0] - 2026-12-17
+
+기존 사용자는 `brew upgrade sparktype/tap/vox` 후 `vox install`로 훅과 스킬을 갱신하세요. 이미 저장된 설정 값은 바뀌지 않습니다.
+
+### 변경
+- 기본값을 바꿨습니다. 최종 브리핑 방식은 `explain`, 영어 듣기 모델은 Qwen, 영어 용어 설명은 켜짐, 쉐도잉 쉼은 1800ms입니다. 영어 듣기 자체는 계속 기본 꺼짐(`vox english on`)입니다. 설정 파일에 값이 적혀 있으면 그 값을 따릅니다.
 
 ### 추가
 - `vox english model <qwen|nano>`로 영어 듣기 모델을 고릅니다. 기본값은 기존과 같은 Nano입니다. Qwen을 고르면 감정과 어조가 그대로 전달되고, 별도 어조가 없는 중립 도우미 안내는 활기차게 읽습니다.
