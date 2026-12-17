@@ -361,9 +361,8 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                         request.envelope.speed,
                     )
                 };
-                let use_qwen = current.english && current.english_model == "qwen";
                 let effective_emotion = match request.lane {
-                    SpeechLane::Work if use_qwen && !request.decision => request.emotion,
+                    SpeechLane::Work if current.english && !request.decision => request.emotion,
                     SpeechLane::Work => {
                         if request.decision {
                             SpeechEmotion::Urgent
@@ -457,8 +456,7 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                             } else {
                                 request.envelope.speed
                             };
-                            let qwen_english = english && use_qwen;
-                            let voice = if qwen_english && request.lane == SpeechLane::Companion {
+                            let voice = if english && request.lane == SpeechLane::Companion {
                                 VoiceCatalog::english_companion_voice(
                                     &current.english_voice,
                                     &request.envelope.voice,
@@ -467,7 +465,7 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                                 &request.envelope.voice
                             };
                             // 명시한 감정·말투, 결정 요청, 조용한 모드를 기본 활기보다 우선한다.
-                            let lively = qwen_english
+                            let lively = english
                                 && request.lane == SpeechLane::Companion
                                 && !request.decision
                                 && matches!(current.mode, VoxMode::Normal | VoxMode::Verbose)
@@ -486,12 +484,11 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                             );
                             // 재합성하지 않고 문장 하나의 PCM만 보관한다. 스트리밍 조각은 함께 반복한다.
                             let mut sentence = Vec::new();
-                            backend.synthesize_sentences_for_mode(
+                            backend.synthesize_sentences_with_style(
                                 text,
                                 voice,
                                 speed,
                                 Some(&instruct),
-                                english && !qwen_english,
                                 &mut |buffer| {
                                     if learning && english && current.english_repeat {
                                         if !buffer.continues_sentence
@@ -576,7 +573,6 @@ mod tests {
         texts: Mutex<Vec<String>>,
         speeds: Mutex<Vec<f64>>,
         instructs: Mutex<Vec<Option<String>>>,
-        english_modes: Mutex<Vec<bool>>,
         voices: Mutex<Vec<String>>,
     }
     impl RecordingBackend {
@@ -586,7 +582,6 @@ mod tests {
                 texts: Mutex::new(Vec::new()),
                 speeds: Mutex::new(Vec::new()),
                 instructs: Mutex::new(Vec::new()),
-                english_modes: Mutex::new(Vec::new()),
                 voices: Mutex::new(Vec::new()),
             }
         }
@@ -607,20 +602,6 @@ mod tests {
         }
     }
     impl TtsBackend for RecordingBackend {
-        fn synthesize_sentences_for_mode(
-            &self,
-            text: &str,
-            voice: &str,
-            speed: f64,
-            instruct: Option<&str>,
-            english: bool,
-            sink: &mut dyn FnMut(PcmBuffer) -> bool,
-        ) -> Result<(), crate::tts_backend::TtsBackendError> {
-            self.english_modes.lock().unwrap().push(english);
-            self.voices.lock().unwrap().push(voice.into());
-            self.synthesize_sentences_with_style(text, voice, speed, instruct, sink)
-        }
-
         fn synthesize(
             &self,
             text: &str,
@@ -650,6 +631,7 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(instruct.map(str::to_string));
+            self.voices.lock().unwrap().push(voice.into());
             self.synthesize(text, voice, speed)
         }
     }
@@ -1159,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn qwen_english_keeps_learning_and_emotion_without_nano() {
+    fn english_mode_keeps_learning_and_emotion_on_qwen() {
         let daemon = VoxDaemon::new(
             None,
             SpeechQueue::new(8, Duration::ZERO),
@@ -1167,7 +1149,6 @@ mod tests {
             RecordingAudio::new(None),
             || VoxConfiguration {
                 english: true,
-                english_model: "qwen".into(),
                 english_voice: "vivian".into(),
                 english_bilingual: true,
                 english_repeat: true,
@@ -1183,7 +1164,6 @@ mod tests {
         daemon.submit(warning);
         daemon.audio.wait_until_count(5);
         daemon.shutdown();
-        assert_eq!(*daemon.backend.english_modes.lock().unwrap(), [false; 3]);
         assert_eq!(
             *daemon.backend.voices.lock().unwrap(),
             ["vivian", "F1", "vivian"]
@@ -1221,7 +1201,6 @@ mod tests {
         let config = VoxConfiguration {
             english: true,
             english_speed: 0.8,
-            english_model: "nano".into(),
             pronunciations: HashMap::from([("MCP".to_string(), "엠씨피".to_string())]),
             ..Default::default()
         };
@@ -1237,7 +1216,6 @@ mod tests {
         daemon.backend.wait_until_count(1);
         assert_eq!(daemon.backend.texts(), vec!["MCP ready".to_string()]);
         assert_eq!(daemon.backend.speeds(), vec![0.8]);
-        assert_eq!(*daemon.backend.english_modes.lock().unwrap(), vec![true]);
         daemon.shutdown();
     }
 
@@ -1252,7 +1230,6 @@ mod tests {
                 english: true,
                 english_repeat: true,
                 shadowing_ms: 1000,
-                english_model: "nano".into(),
                 english_bilingual: true,
                 ..Default::default()
             },
@@ -1262,7 +1239,6 @@ mod tests {
         daemon.audio.wait_until_count(3);
         daemon.shutdown();
         assert_eq!(daemon.backend.texts(), ["Ready.", "준비됐어요."]);
-        assert_eq!(*daemon.backend.english_modes.lock().unwrap(), [true, false]);
         let buffers = daemon.audio.buffers.lock().unwrap();
         assert_eq!(buffers.len(), 3);
         assert_eq!(buffers[0], vec![6.0]);
@@ -1344,7 +1320,6 @@ mod tests {
         daemon.backend.wait_until_count(1);
         assert_eq!(daemon.backend.texts(), vec!["엠씨피 ready".to_string()]);
         assert_eq!(daemon.backend.speeds(), vec![0.93]);
-        assert_eq!(*daemon.backend.english_modes.lock().unwrap(), vec![false]);
         daemon.shutdown();
     }
 

@@ -110,7 +110,7 @@ impl<'a> HookEngine<'a> {
                 " Complex tasks: phase=start with goal + constraint."
             });
         }
-        if config.english && config.english_model == "qwen" {
+        if config.english {
             context.push_str(" Match emotion to context. Use a friendly, energetic tone for routine updates, calm or concerned for serious news.");
         }
         if config.progress_interval_seconds > 0 {
@@ -568,7 +568,7 @@ impl<'a> HookEngine<'a> {
                     .flatten()
             })
             .unwrap_or_else(|| "F1".to_string());
-        let voice = if self.configuration.english && self.configuration.english_model == "qwen" {
+        let voice = if self.configuration.english {
             VoiceCatalog::english_companion_voice(&self.configuration.english_voice, &voice)
                 .to_owned()
         } else {

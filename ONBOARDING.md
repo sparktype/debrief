@@ -2,11 +2,11 @@
 
 ![vox. Agents pick a line; a local daemon speaks it.](docs/images/banner.png)
 
-Vox speaks text prepared by Codex, Claude Code, or Grok on Apple Silicon Macs. The Rust executable runs as a headless `LaunchAgent` daemon and drives a Python inference worker that `vox init` prepares with `uv`. The worker streams 24 kHz audio from **Qwen3-TTS 1.7B CustomVoice** by default and uses **MOSS-TTS-Nano with Bella** for 48 kHz stereo in English listening mode. Agents call MCP `speak`. Repair and host wiring can use MCP `install` or the shell install command. The Korean usage guide is [README.md](README.md).
+Vox speaks text prepared by Codex, Claude Code, or Grok on Apple Silicon Macs. The Rust executable runs as a headless `LaunchAgent` daemon and drives a Python inference worker that `vox init` prepares with `uv`. The worker streams 24 kHz audio from **Qwen3-TTS 1.7B CustomVoice** for every utterance, including English listening mode. Agents call MCP `speak`. Repair and host wiring can use MCP `install` or the shell install command. The Korean usage guide is [README.md](README.md).
 
 ## First installation
 
-Install the executable with Homebrew, prepare the voice runtime, then wire the hosts. Homebrew installs `uv` as a dependency. The first `vox init` takes several minutes and needs about 6 GB of free disk space. It downloads packages from PyPI, models from Hugging Face, and the Bella reference audio from MOSS AI. Set `HF_ENDPOINT` to use a Hugging Face mirror.
+Install the executable with Homebrew, prepare the voice runtime, then wire the hosts. Homebrew installs `uv` as a dependency. The first `vox init` takes several minutes and needs about 5 GB of free disk space. It downloads packages from PyPI and the model from Hugging Face. Set `HF_ENDPOINT` to use a Hugging Face mirror.
 
 ```sh
 brew install sparktype/tap/vox
@@ -32,7 +32,7 @@ If you already run debrief, follow the [migration steps](README.md#기존-설치
 
 After `vox install`:
 
-1. `vox init` prepares the voice runtime under `~/.vox/runtime/` and downloads the pinned Qwen3 and Nano models under `~/.vox/models/`. If `vox doctor` reports `runtime.*` problems, run `vox init --repair`.
+1. `vox init` prepares the voice runtime under `~/.vox/runtime/` and downloads the pinned Qwen3 model under `~/.vox/models/`. If `vox doctor` reports `runtime.*` problems, run `vox init --repair`.
 2. LaunchAgent (`com.vox.tts`) starts `vox daemon` (or run `vox start`).
 3. Confirm MCP server `vox` is registered for your host(s).
 4. **Claude Code:** restart the app so `mcp__vox__speak` and `mcp__vox__install` appear. Skills: `~/.claude/skills/vox-{install,speak}`.

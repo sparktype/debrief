@@ -26,7 +26,6 @@ pub struct MlxWorkerCommand {
     pub python: PathBuf,
     pub worker: PathBuf,
     pub model_dir: PathBuf,
-    pub english_model_dir: Option<PathBuf>,
     /// 기본 `HF_HUB_OFFLINE=1`에 더할 환경변수.
     pub envs: Vec<(String, String)>,
     pub ready_timeout: Duration,
@@ -46,7 +45,6 @@ impl MlxWorkerCommand {
             python,
             worker,
             model_dir,
-            english_model_dir: None,
             envs: Vec::new(),
             ready_timeout: Duration::from_secs(120),
             first_event_timeout: Duration::from_secs(30),
@@ -122,7 +120,6 @@ impl Worker {
             .arg(&cmd.worker)
             .arg("serve")
             .arg(&cmd.model_dir)
-            .args(cmd.english_model_dir.as_ref())
             .env("HF_HUB_OFFLINE", "1")
             .envs(cmd.envs.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
@@ -338,28 +335,11 @@ impl MlxBackend {
                     if samples.is_empty() {
                         continue;
                     }
-                    let channels = match value.get("channels") {
-                        None => 1,
-                        Some(field) => field
-                            .as_u64()
-                            .filter(|n| matches!(n, 1 | 2))
-                            .ok_or(Fail::Dead)? as usize,
-                    };
-                    let sample_rate = match value.get("sample_rate") {
-                        None => worker.sample_rate,
-                        Some(field) => field
-                            .as_f64()
-                            .filter(|rate| rate.is_finite() && *rate > 0.0)
-                            .ok_or(Fail::Dead)?,
-                    };
-                    if samples.len() % channels != 0 {
-                        return Err(Fail::Dead);
-                    }
                     sanitize(&mut samples);
                     *emitted = true;
                     let buffer = PcmBuffer {
-                        sample_rate,
-                        channels,
+                        sample_rate: worker.sample_rate,
+                        channels: 1,
                         samples,
                         continues_sentence: continues_first || !first,
                     };
@@ -437,18 +417,6 @@ impl TtsBackend for MlxBackend {
         instruct: Option<&str>,
         sink: &mut dyn FnMut(PcmBuffer) -> bool,
     ) -> Result<(), TtsBackendError> {
-        self.synthesize_sentences_for_mode(text, voice, speed, instruct, false, sink)
-    }
-
-    fn synthesize_sentences_for_mode(
-        &self,
-        text: &str,
-        voice: &str,
-        speed: f64,
-        instruct: Option<&str>,
-        english: bool,
-        sink: &mut dyn FnMut(PcmBuffer) -> bool,
-    ) -> Result<(), TtsBackendError> {
         let Some(cleaned) = clean_chunk(text) else {
             return Ok(());
         };
@@ -479,7 +447,7 @@ impl TtsBackend for MlxBackend {
                 let id = worker.next_id;
                 let request = json!({
                     "op": "synthesize", "id": id, "text": sentence, "voice": speaker,
-                    "instruct": instruct, "speed": speed, "lang": lang, "english": english,
+                    "instruct": instruct, "speed": speed, "lang": lang,
                 });
                 match self.run(worker, &request, id, !starts_sentence, &mut emitted, sink) {
                     Ok(keep_going) => {
@@ -636,11 +604,6 @@ while True:
             out({"event": "chunk", "id": i, "seq": k, "pcm": pcm(0.5)})
         out({"event": "done", "id": i, "cancelled": cancelled})
         continue
-    if req.get("english"):
-        samples = base64.b64encode(struct.pack("<4f", 0.125, -0.25, 0.5, -0.75)).decode()
-        out({"event": "chunk", "id": i, "seq": 0, "pcm": samples, "sample_rate": 48000, "channels": 2})
-        out({"event": "done", "id": i, "cancelled": False})
-        continue
     for k in range(3):
         out({"event": "chunk", "id": i, "seq": k, "pcm": pcm((k + 1) / 4)})
     out({"event": "done", "id": i, "cancelled": False})
@@ -721,29 +684,6 @@ while True:
         let merged = b.synthesize("첫째. 둘째.", "sohee", 1.0).unwrap();
         let gap = (24_000.0 * INTER_SENTENCE_SILENCE_SECONDS).round() as usize;
         assert_eq!(merged.samples.len(), 4 * 3 * 2 + gap);
-    }
-
-    #[test]
-    fn english_mode_preserves_stereo_frames_without_changing_legacy_chunks() {
-        let (backend, _) = backend("english-stereo", "normal", &[]);
-        let mut stereo = Vec::new();
-        backend
-            .synthesize_sentences_for_mode("Hello.", "sohee", 0.9, None, true, &mut |buffer| {
-                stereo.push(buffer);
-                true
-            })
-            .unwrap();
-        assert_eq!(
-            stereo,
-            vec![PcmBuffer {
-                sample_rate: 48_000.0,
-                channels: 2,
-                samples: vec![0.125, -0.25, 0.5, -0.75],
-                continues_sentence: false,
-            }]
-        );
-        let mono = backend.synthesize("Hello.", "sohee", 1.0).unwrap();
-        assert_eq!((mono.sample_rate, mono.channels), (24_000.0, 1));
     }
 
     #[test]

@@ -88,3 +88,15 @@
 - [x] 훅: `briefing start always` 지침, Qwen 영어면 감정 맞추기 지침
 - [x] cargo test --workspace 557건·clippy -D warnings·release 빌드
 - [ ] 실기기: `vox english voice preview` 청취, rotate 세션별 목소리 확인
+
+## 2026-12-17 Nano 제거 (Qwen 단일 모델)
+- [x] 워커: Nano 로딩·`download-english`·스테레오 늘이기·`english_dir` 인자 제거
+- [x] MlxBackend: `english_model_dir`·요청 `english`·청크별 샘플레이트/채널 덮어쓰기 제거, `TtsBackend::synthesize_sentences_for_mode` 제거
+- [x] 데몬·훅·설정·CLI: `englishModel`·`vox english model` 제거, 영어 모드는 항상 Qwen 경로
+- [x] `vox init`·doctor: Nano 다운로드·`runtime.english_model` 제거, 남은 Nano 폴더는 안내만(자동 삭제 없음)
+- [x] 문서: README·ONBOARDING·CHANGELOG
+- [x] cargo test / clippy -D warnings / release 빌드
+
+## 2026-12-17 도우미 목소리 CLI
+- [x] `vox voice <이름|rotate|list>`·`vox voice preview <이름>`(실패 테스트 → 구현), `vox status` 도우미 목소리 줄
+- [ ] 실기기: preview 청취(데몬 재시작 후)

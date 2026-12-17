@@ -120,3 +120,10 @@
 - 바꾼 것: `briefingStyle` explain, `englishModel` qwen, `englishTerms` 켜짐, `shadowingMs` 1800. 쉐도잉·용어는 영어가 켜졌을 때만 쓰여 한국어 사용자에게 영향이 없다.
 - 버린 안: 5개 모두(영어 기본 켜짐), 영어 관련 3개만(explain 제외).
 - 주의: Nano 경로 테스트는 이제 `english_model: "nano"`를 명시해야 한다. 기본 explain으로 UserPromptSubmit 문맥이 392자가 되어 길이 테스트 상한을 400자(기존 예산)로 맞췄다.
+
+## 2026-12-17 Nano 제거 + 도우미 목소리 CLI
+- 사용자 결정: Nano 전부 제거, Qwen 단일 모델. 영어 모드는 항상 Qwen 경로(`englishVoice`, 활기 기본, 감정 전달).
+- 남긴 것: 오디오 플레이어의 스테레오·리샘플 처리(재생 공용 기능, Nano 전용 아님). 워커 프로토콜의 청크별 sample_rate·channels 필드는 Nano만 썼으므로 제거.
+- 이미 받은 `~/.vox/models/moss-tts-nano-mlx/`는 Candle 때와 같이 doctor `runtime.legacy_model` 안내만, 자동 삭제 없음.
+- 설정 파일의 남은 `englishModel` 키는 serde가 무시한다(deny_unknown_fields 없음), 다음 저장 때 사라진다.
+- `vox voice`는 기존 `companionVoice`를 쓰는 CLI일 뿐 새 상태가 없다. rotate는 None으로 되돌림. preview는 영어 듣기 중이면 영어 문장.

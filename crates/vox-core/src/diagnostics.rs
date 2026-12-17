@@ -355,12 +355,14 @@ impl<'a> Diagnostics<'a> {
                 ),
             ),
             (
+                "도우미 목소리",
+                configuration
+                    .fixed_companion_voice()
+                    .unwrap_or_else(|| "세션마다 순환".into()),
+            ),
+            (
                 "영어 음성",
-                if configuration.english_model == "qwen" {
-                    format!("Qwen · {}", configuration.english_voice)
-                } else {
-                    "Nano · Bella".into()
-                },
+                format!("Qwen · {}", configuration.english_voice),
             ),
             (
                 "영어 듣기",
@@ -610,29 +612,29 @@ impl<'a> Diagnostics<'a> {
         }
 
         findings.extend(self.runtime_findings());
-        findings.extend(self.legacy_model_finding());
+        findings.extend(self.legacy_model_findings());
         findings
     }
 
-    /// 옛 Candle 모델 디렉터리(`~/.vox/models/qwen3-tts-1.7b-customvoice`)가 남아 있으면 알리기만 한다.
+    /// 옛 Candle 모델과 제거된 MOSS-TTS-Nano 모델 디렉터리가 남아 있으면 알리기만 한다.
     /// 자동으로 지우지 않으며 문제로 세지 않는다(`ok: true`인 안내 항목).
-    fn legacy_model_finding(&self) -> Option<DiagnosticFinding> {
-        let directory = self
-            .paths
-            .models_directory
-            .join("qwen3-tts-1.7b-customvoice");
-        if !directory.is_dir() {
-            return None;
-        }
-        let gigabytes = directory_size(&directory) as f64 / (1024.0 * 1024.0 * 1024.0);
-        Some(DiagnosticFinding {
-            code: "runtime.legacy_model".to_string(),
-            ok: true,
-            recovery: Some(format!(
-                "옛 모델이 {} 에 남아 있습니다(약 {gigabytes:.1}GB). 더 이상 쓰지 않으니 직접 지우셔도 됩니다.",
-                directory.display()
-            )),
-        })
+    fn legacy_model_findings(&self) -> Vec<DiagnosticFinding> {
+        ["qwen3-tts-1.7b-customvoice", "moss-tts-nano-mlx"]
+            .iter()
+            .map(|name| self.paths.models_directory.join(name))
+            .filter(|directory| directory.is_dir())
+            .map(|directory| {
+                let gigabytes = directory_size(&directory) as f64 / (1024.0 * 1024.0 * 1024.0);
+                DiagnosticFinding {
+                    code: "runtime.legacy_model".to_string(),
+                    ok: true,
+                    recovery: Some(format!(
+                        "옛 모델이 {} 에 남아 있습니다(약 {gigabytes:.1}GB). 더 이상 쓰지 않으니 직접 지우셔도 됩니다.",
+                        directory.display()
+                    )),
+                }
+            })
+            .collect()
     }
 
     /// MLX 런타임 점검. 핸드셰이크(콜드 로드 약 18초)는 `vox init`만 하고, 여기서는 파일·해시·venv 실행 파일까지만 본다.
@@ -674,7 +676,6 @@ impl<'a> Diagnostics<'a> {
                 state.model_ready,
                 if runtime_missing { &init } else { &repair },
             ),
-            finding("runtime.english_model", state.english_model_ready, &init),
             finding(
                 "runtime.worker",
                 python_runs && state.worker_current,
@@ -1230,7 +1231,6 @@ mod tests {
             "runtime.venv",
             "runtime.lock",
             "runtime.model",
-            "runtime.english_model",
             "runtime.worker",
         ] {
             let finding = findings.iter().find(|f| f.code == code).unwrap();
@@ -1457,6 +1457,17 @@ mod tests {
         );
         assert!(finding.summary_line().starts_with("[안내]"));
         assert!(old.join("sub/weights.bin").exists(), "자동 삭제 금지");
+        let nano = VoxPaths::for_home(&home)
+            .models_directory
+            .join("moss-tts-nano-mlx");
+        fs::create_dir_all(&nano).unwrap();
+        let legacy = diagnostics.doctor();
+        let legacy: Vec<_> = legacy
+            .iter()
+            .filter(|f| f.code == "runtime.legacy_model")
+            .collect();
+        assert_eq!(legacy.len(), 2);
+        assert!(nano.is_dir(), "자동 삭제 금지");
         fs::remove_dir_all(&home).ok();
     }
 

@@ -50,19 +50,6 @@ pub trait TtsBackend: Send + Sync {
         sink(self.synthesize_with_style(text, voice, speed, instruct)?);
         Ok(())
     }
-
-    /// 영어 듣기 모드의 전용 엔진을 지원하는 백엔드는 여기에서 합성 경로를 고른다.
-    fn synthesize_sentences_for_mode(
-        &self,
-        text: &str,
-        voice: &str,
-        speed: f64,
-        instruct: Option<&str>,
-        _english: bool,
-        sink: &mut dyn FnMut(PcmBuffer) -> bool,
-    ) -> Result<(), TtsBackendError> {
-        self.synthesize_sentences_with_style(text, voice, speed, instruct, sink)
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

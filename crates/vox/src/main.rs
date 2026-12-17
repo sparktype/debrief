@@ -67,7 +67,6 @@ fn run_daemon(home: &std::path::Path) -> ! {
                 runtime.worker.clone(),
                 model_directory.to_path_buf(),
             );
-            command.english_model_dir = Some(runtime.english_model_directory.clone());
             command.log_path = Some(VoxPaths::for_home(&log_home).worker_log_url);
             let backend = MlxBackend::new(command);
             backend.warm_up_in_background();
@@ -436,29 +435,28 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             );
             Ok(())
         }),
-        VoxCommand::EnglishVoiceList => {
+        VoxCommand::VoiceList => {
             println!("Qwen · {}", VoxCommand::english_voices().join(", "));
-            println!("rotate · 세션마다 여성 목소리 4개 중 하나를 고정");
+            println!("rotate · vox voice는 세션마다 순환, vox english voice는 여성 4명 중 순환");
             0
         }
-        VoxCommand::EnglishVoicePreview(voice) => {
+        VoxCommand::VoicePreview(voice) => {
             let paths = VoxPaths::for_home(home);
             let config = vox_core::VoxConfiguration::load(&paths.config_url);
-            if !config.english || config.english_model != "qwen" {
-                eprintln!(
-                    "미리 듣기는 vox english on 및 vox english model qwen 설정이 필요합니다."
-                );
-                return 1;
-            }
             if config.muted {
                 eprintln!("음소거 중입니다.");
                 return 1;
             }
-            let mut request = vox_core::install_chime::InstallChime::request(true);
+            // 영어 듣기 중이면 영어, 아니면 한국어 문장으로 같은 목소리를 들려준다.
+            let mut request = vox_core::install_chime::InstallChime::request(config.english);
             request.cue = None;
             request.envelope.voice = voice;
-            request.envelope.text =
-                "Good morning! Let's take a look at your project and plan the next step.".into();
+            request.envelope.text = if config.english {
+                "Good morning! Let's take a look at your project and plan the next step."
+            } else {
+                "안녕하세요! 오늘 작업을 함께 살펴보고 다음 단계를 정해 볼게요."
+            }
+            .into();
             match UnixSocketClient::new(paths.socket_url).submit(&request) {
                 Ok(()) => 0,
                 Err(_) => {

@@ -17,22 +17,11 @@ pub const LOCK_SOURCE: &str = include_str!("../../vox-tts/runtime/requirements.l
 /// 단계별 필요 여유 공간.
 pub const VENV_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MODEL_BYTES: u64 = 3 * 1024 * 1024 * 1024;
-const ENGLISH_MODEL_BYTES: u64 = 512 * 1024 * 1024;
-pub const REQUIRED_FREE_BYTES: u64 = VENV_BYTES + MODEL_BYTES + ENGLISH_MODEL_BYTES;
+pub const REQUIRED_FREE_BYTES: u64 = VENV_BYTES + MODEL_BYTES;
 pub const ALREADY_READY_MESSAGE: &str = "이미 준비되어 있습니다.";
 pub const NOT_INITIALIZED_MESSAGE: &str = "먼저 `vox init`을 실행해 주세요.";
 
 const MODEL_READY_MARKER: &str = ".vox-ready";
-// Update with the pinned Nano weights, tokenizer or Bella reference in worker.py.
-const ENGLISH_MODEL_MARKER: &str = "moss-tts-nano-assets-v1";
-const ENGLISH_MODEL_FILES: &[&str] = &[
-    "config.json",
-    "model.safetensors",
-    "tokenizer.model",
-    "audio_tokenizer/config.json",
-    "audio_tokenizer/model-00001-of-00001.safetensors",
-    "bella.wav",
-];
 const WORKER_PROTOCOL: u64 = 1;
 
 pub fn sha256_hex(text: &str) -> String {
@@ -53,7 +42,6 @@ pub struct RuntimePaths {
     pub lock: PathBuf,
     pub manifest: PathBuf,
     pub model_directory: PathBuf,
-    pub english_model_directory: PathBuf,
 }
 
 impl RuntimePaths {
@@ -67,7 +55,6 @@ impl RuntimePaths {
             lock: root.join("requirements.lock"),
             manifest: root.join("runtime.json"),
             model_directory: settings.join("models/qwen3-tts-mlx"),
-            english_model_directory: settings.join("models/moss-tts-nano-mlx"),
             venv,
             root,
         }
@@ -109,7 +96,6 @@ pub struct RuntimeState {
     /// 잠금 파일과 매니페스트의 잠금 해시만 본다.
     pub lock_current: bool,
     pub model_ready: bool,
-    pub english_model_ready: bool,
 }
 
 impl RuntimeState {
@@ -135,11 +121,6 @@ impl RuntimeState {
             model_ready: fs::read_to_string(paths.model_directory.join(MODEL_READY_MARKER))
                 .is_ok_and(|marker| marker.trim() == model_marker())
                 && paths.model_directory.join("config.json").is_file(),
-            english_model_ready: fs::read_to_string(
-                paths.english_model_directory.join(MODEL_READY_MARKER),
-            )
-            .is_ok_and(|marker| marker.trim() == ENGLISH_MODEL_MARKER)
-                && english_model_files_ready(&paths.english_model_directory),
         }
     }
 
@@ -150,12 +131,6 @@ impl RuntimeState {
             && self.lock_current
             && self.model_ready
     }
-}
-
-fn english_model_files_ready(directory: &Path) -> bool {
-    ENGLISH_MODEL_FILES.iter().all(|file| {
-        fs::metadata(directory.join(file)).is_ok_and(|info| info.is_file() && info.len() > 0)
-    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -248,7 +223,6 @@ struct Needs {
     model: bool,
     /// 모델 파일이 디스크에 아직 없어 공간이 더 필요한지. 이어받기만 하면 false다.
     model_space: bool,
-    english_model: bool,
     /// 핸드셰이크 실패 뒤 복구에서는 캐시를 믿지 않고 모델을 다시 받는다.
     force_download: bool,
 }
@@ -261,7 +235,6 @@ impl Needs {
             packages: venv || !state.lock_current,
             model: !state.model_ready,
             model_space: !state.model_ready,
-            english_model: !state.english_model_ready,
             force_download: false,
         }
     }
@@ -273,7 +246,6 @@ impl Needs {
             packages: true,
             model: true,
             model_space: false,
-            english_model: false,
             force_download: true,
         }
     }
@@ -283,11 +255,6 @@ impl Needs {
         let venv = if self.packages { VENV_BYTES } else { 0 };
         let model = if self.model_space { MODEL_BYTES } else { 0 };
         venv + model
-            + if self.english_model {
-                ENGLISH_MODEL_BYTES
-            } else {
-                0
-            }
     }
 }
 
@@ -321,18 +288,9 @@ impl<'a> RuntimeInit<'a> {
         if needs.packages || needs.model {
             self.prepare(&uv()?, needs, progress)?;
             prepared = true;
-        } else {
-            if needs.english_model {
-                self.check_disk_space(ENGLISH_MODEL_BYTES)?;
-            }
-            if !state.worker_current {
-                self.refresh_worker()
-                    .map_err(RuntimeInitError::InstallFailed)?;
-                prepared = true;
-            }
-        }
-        if needs.english_model {
-            self.download_english_model(repair, progress)?;
+        } else if !state.worker_current {
+            self.refresh_worker()
+                .map_err(RuntimeInitError::InstallFailed)?;
             prepared = true;
         }
 
@@ -472,39 +430,6 @@ impl<'a> RuntimeInit<'a> {
         Ok(())
     }
 
-    fn download_english_model(
-        &self,
-        force: bool,
-        progress: &dyn Fn(&str),
-    ) -> Result<(), RuntimeInitError> {
-        progress("영어 음성 모델 MOSS-TTS-Nano를 내려받고 있습니다.");
-        let paths = &self.paths;
-        let directory = &paths.english_model_directory;
-        let download_failed = RuntimeInitError::ModelDownloadFailed;
-        let marker = directory.join(MODEL_READY_MARKER);
-        fs::create_dir_all(directory).map_err(|error| download_failed(error.to_string()))?;
-        if let Err(error) = fs::remove_file(&marker) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                return Err(download_failed(error.to_string()));
-            }
-        }
-        let mut args = vec![
-            "-I".into(),
-            paths.worker.to_string_lossy().into_owned(),
-            "download-english".into(),
-            directory.to_string_lossy().into_owned(),
-        ];
-        if force {
-            args.push("--force".into());
-        }
-        self.commands
-            .run(&paths.python, &args)
-            .map_err(download_failed)?;
-        if !english_model_files_ready(directory) {
-            return Err(download_failed("incomplete English model files".into()));
-        }
-        write_file(&marker, ENGLISH_MODEL_MARKER).map_err(download_failed)
-    }
 }
 
 /// 데몬이 소켓 없이 파킹할 때 남길 (component, code, message).
@@ -798,13 +723,6 @@ mod tests {
                 let dir = Path::new(&arguments[4]);
                 fs::write(dir.join("config.json"), "{}").unwrap();
             }
-            if label == "py download-english" {
-                let dir = Path::new(&arguments[3]);
-                fs::create_dir_all(dir.join("audio_tokenizer")).unwrap();
-                for file in ENGLISH_MODEL_FILES {
-                    fs::write(dir.join(file), "asset").unwrap();
-                }
-            }
             Ok(())
         }
         fn handshake(&self, _: &Path, _: &Path, _: &Path) -> Result<(), String> {
@@ -867,7 +785,6 @@ mod tests {
                 "uv venv",
                 "uv pip sync",
                 "py download",
-                "py download-english",
                 "handshake"
             ]
         );
@@ -907,16 +824,6 @@ mod tests {
             ]
         );
         assert_eq!(fs::read_to_string(&paths.worker).unwrap(), WORKER_SOURCE);
-        assert_eq!(
-            fake.args_of("py download-english"),
-            [
-                "python",
-                "-I",
-                &text(&paths.worker),
-                "download-english",
-                &text(&paths.english_model_directory)
-            ]
-        );
         assert_eq!(fs::read_to_string(&paths.lock).unwrap(), LOCK_SOURCE);
         let manifest = RuntimeManifest::load(&paths.manifest).unwrap();
         assert_eq!(manifest.model_repo, MLX_MODEL_REPO);
@@ -925,59 +832,6 @@ mod tests {
         let marker = fs::read_to_string(paths.model_directory.join(MODEL_READY_MARKER)).unwrap();
         assert!(marker.contains(MLX_MODEL_REVISION), "{marker}");
         assert!(RuntimeState::inspect(&paths).healthy());
-        assert!(RuntimeState::inspect(&paths).english_model_ready);
-    }
-
-    #[test]
-    fn existing_runtime_downloads_only_english_assets_without_uv() {
-        let dir = home();
-        write_healthy_runtime_for_test(dir.path());
-        let paths = RuntimePaths::for_home(dir.path());
-        let state = RuntimeState::inspect(&paths);
-        assert!(state.healthy());
-        assert!(!state.english_model_ready);
-
-        let fake = Fake {
-            uv: None,
-            free: Some(ENGLISH_MODEL_BYTES),
-            ..Fake::ok()
-        };
-        assert_eq!(init(dir.path(), &fake), Ok(RuntimeInitOutcome::Prepared));
-        assert_eq!(fake.labels(), ["py download-english", "handshake"]);
-        let state = RuntimeState::inspect(&paths);
-        assert!(state.healthy());
-        assert!(state.english_model_ready);
-    }
-
-    #[test]
-    fn incomplete_english_assets_are_retried_without_invalidating_qwen() {
-        let (dir, paths) = prepared_home();
-        fs::remove_file(paths.english_model_directory.join("bella.wav")).unwrap();
-        let fake = Fake {
-            fail_on: Some("py download-english"),
-            ..Fake::ok()
-        };
-        let error = init(dir.path(), &fake).unwrap_err();
-        assert_eq!(error.code(), "runtime/model_download_failed");
-        assert_eq!(fake.labels(), ["py download-english"]);
-        let state = RuntimeState::inspect(&paths);
-        assert!(state.healthy());
-        assert!(!state.english_model_ready);
-        assert!(!paths
-            .english_model_directory
-            .join(MODEL_READY_MARKER)
-            .exists());
-
-        let fake = Fake::ok();
-        assert_eq!(repair(dir.path(), &fake), Ok(RuntimeInitOutcome::Prepared));
-        assert_eq!(fake.labels(), ["py download-english", "handshake"]);
-        assert_eq!(
-            fake.args_of("py download-english")
-                .last()
-                .map(String::as_str),
-            Some("--force")
-        );
-        assert!(RuntimeState::inspect(&paths).english_model_ready);
     }
 
     #[test]

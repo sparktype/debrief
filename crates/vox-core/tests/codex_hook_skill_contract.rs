@@ -207,7 +207,6 @@ fn both_hosts_follow_style_language_and_silence_settings() {
         };
         let expressive = VoxConfiguration {
             english: true,
-            english_model: "qwen".into(),
             ..Default::default()
         };
         let text = guidance("UserPromptSubmit", expressive.clone());
@@ -240,7 +239,6 @@ fn both_hosts_follow_style_language_and_silence_settings() {
                     english_level: "A2".into(),
                     english_terms: true,
                     english_bilingual: true,
-                    english_model: "nano".into(),
                     ..Default::default()
                 },
             );
@@ -248,7 +246,6 @@ fn both_hosts_follow_style_language_and_silence_settings() {
                 assert!(text.contains(part), "{text}");
             }
             assert!(!text.contains("phase=start") && !text.contains("phase=progress"));
-            assert!(!text.contains("Match emotion"));
         }
         for name in ["SessionStart", "UserPromptSubmit", "SubagentStart"] {
             let text = guidance(

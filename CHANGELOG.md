@@ -3,6 +3,14 @@
 이 프로젝트의 주요 변경 사항을 버전별로 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [Unreleased]
+
+### 추가
+- `vox voice <이름|rotate|list>`로 도우미 목소리(Qwen3-TTS 화자 9명)를 고정하거나 세션 순환으로 되돌립니다. `vox voice preview <이름>`은 설정을 바꾸지 않고 한 문장을 들려줍니다(영어 듣기 중이면 영어). `vox status`에 도우미 목소리를 표시합니다.
+
+### 제거
+- MOSS-TTS-Nano(Bella)를 제거했습니다. 영어 듣기 모드도 Qwen3-TTS로 읽고, `vox english model`과 설정 키 `englishModel`은 없어졌습니다. `vox init`은 Nano를 더 받지 않으며 필요한 여유 공간은 약 5GB입니다. 이미 받은 `~/.vox/models/moss-tts-nano-mlx/`는 `vox doctor`가 `runtime.legacy_model`로 안내만 하고 자동으로 지우지 않습니다.
+
 ## [0.11.0] - 2026-12-17
 
 기존 사용자는 `brew upgrade sparktype/tap/vox` 후 `vox install`로 훅과 스킬을 갱신하세요. 이미 저장된 설정 값은 바뀌지 않습니다.

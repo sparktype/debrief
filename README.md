@@ -2,11 +2,11 @@
 
 ![vox. 에이전트가 고른 문장을 이 Mac에서 읽습니다. Codex, Claude Code, Grok이 speak로 넘기면 로컬 데몬이 Qwen3-TTS 1.7B CustomVoice로 재생합니다.](docs/images/banner.png)
 
-Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에서 읽어 주는 TTS입니다. Rust 바이너리가 `LaunchAgent`로 상주하고, `vox init`이 준비하는 MLX 추론 워커가 기본 발화에 **Qwen3-TTS 1.7B CustomVoice**, 영어 듣기 모드에는 **Qwen3-TTS** 또는 **MOSS-TTS-Nano의 Bella**를 사용합니다. 에이전트는 MCP `speak`로 말합니다.
+Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에서 읽어 주는 TTS입니다. Rust 바이너리가 `LaunchAgent`로 상주하고, `vox init`이 준비하는 MLX 추론 워커가 **Qwen3-TTS 1.7B CustomVoice** 하나로 한국어와 영어 듣기 모드를 모두 읽습니다. 에이전트는 MCP `speak`로 말합니다.
 
 ## 하는 일
 
-호스트가 `/opt/homebrew/bin/vox mcp`(소스 빌드는 `~/.local/bin/vox mcp`)를 짧게 띄웁니다. `speak`는 문장과 감정·어조·속도 파라미터를 검사한 뒤 Unix 소켓으로 넘기고, 상주 프로세스 `vox daemon`이 추론 워커에 문장 단위로 요청해 현재 GUI 세션에서 재생합니다. Qwen은 24 kHz 모노를 스트리밍하고, Nano는 문장마다 48 kHz 스테레오를 합성합니다. 같은 머신·96자 첫 문장·각 1~2회 실측(Candle F16 대 mlx-audio 8bit, speed 차이 있음)에서 첫 소리가 Candle 9.5~25초에서 약 0.75초로 줄어 이 구조를 택했습니다. Claude와 Codex는 시작 훅으로 말하기 규약을 받고, Grok은 스킬과 MCP 도구 설명이 그 규약입니다.
+호스트가 `/opt/homebrew/bin/vox mcp`(소스 빌드는 `~/.local/bin/vox mcp`)를 짧게 띄웁니다. `speak`는 문장과 감정·어조·속도 파라미터를 검사한 뒤 Unix 소켓으로 넘기고, 상주 프로세스 `vox daemon`이 추론 워커에 문장 단위로 요청해 현재 GUI 세션에서 재생합니다. Qwen은 24 kHz 모노를 스트리밍합니다. 같은 머신·96자 첫 문장·각 1~2회 실측(Candle F16 대 mlx-audio 8bit, speed 차이 있음)에서 첫 소리가 Candle 9.5~25초에서 약 0.75초로 줄어 이 구조를 택했습니다. Claude와 Codex는 시작 훅으로 말하기 규약을 받고, Grok은 스킬과 MCP 도구 설명이 그 규약입니다.
 
 포함되는 것:
 
@@ -23,7 +23,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 
 - Apple Silicon, macOS 14 이상 (Metal GPU 가속)
 - Codex, Claude Code, Grok 중 하나 이상
-- `uv`(Homebrew 설치는 자동, 첫 `vox init`에 패키지·모델 다운로드와 약 6GB 여유 공간)
+- `uv`(Homebrew 설치는 자동, 첫 `vox init`에 패키지·모델 다운로드와 약 5GB 여유 공간)
 - 소스 설치에는 Rust 툴체인(`rustup`)
 
 이 체크아웃의 버전은 `0.11.0`입니다.
@@ -72,15 +72,14 @@ vox status
 
 ### 음성 런타임 준비 (`vox init`)
 
-Homebrew 포뮬러는 바이너리만 설치하고 `uv`에 의존합니다(`depends_on "uv"`, 소스 빌드면 `brew install uv`). 첫 `vox init`에는 디스크 여유 공간 약 6GB가 필요합니다. PyPI 패키지와 Hugging Face 모델, MOSS AI의 Bella 참조 음성을 내려받으므로 첫 실행은 수 분이 걸릴 수 있습니다. 사내 네트워크에서는 프록시를 설정하거나 `HF_ENDPOINT=https://<미러> vox init`으로 Hugging Face 미러를 지정합니다.
+Homebrew 포뮬러는 바이너리만 설치하고 `uv`에 의존합니다(`depends_on "uv"`, 소스 빌드면 `brew install uv`). 첫 `vox init`에는 디스크 여유 공간 약 5GB가 필요합니다. PyPI 패키지와 Hugging Face 모델을 내려받으므로 첫 실행은 수 분이 걸릴 수 있습니다. 사내 네트워크에서는 프록시를 설정하거나 `HF_ENDPOINT=https://<미러> vox init`으로 Hugging Face 미러를 지정합니다.
 
 1. `uv`를 확인합니다(없으면 `runtime/uv_missing`, `brew install uv` 안내).
 2. 디스크 여유를 확인합니다(`runtime/disk_space`).
 3. Python 3.12 venv를 `~/.vox/runtime/venv/`에 만들고 해시 고정 `requirements.lock`대로 설치합니다(`runtime/install_failed`).
 4. 워커(`worker.py`)·잠금·`runtime.json`을 `~/.vox/runtime/`에 기록합니다.
 5. 모델(기본 `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 리비전 `41d3337e…` 고정)을 `~/.vox/models/qwen3-tts-mlx/`에 이어받기로 받습니다(`runtime/model_download_failed`).
-6. Nano와 오디오 코덱, Bella 참조 음성을 `~/.vox/models/moss-tts-nano-mlx/`에 받습니다. 기존 Qwen 설치에도 `vox init`으로 이 모델을 추가할 수 있습니다.
-7. 워커를 띄워 `ready`를 기다리는 핸드셰이크를 합니다(`runtime/handshake_failed`).
+6. 워커를 띄워 `ready`를 기다리는 핸드셰이크를 합니다(`runtime/handshake_failed`).
 
 멱등이라 이미 준비돼 있으면 “이미 준비되어 있습니다.”만 내고, 어긋난 부분이 있으면 그 부분만 고칩니다. 매번 워커를 띄워 확인하며, `vox init --repair`는 그 확인이 실패하면 venv를 다시 만들고 모델을 강제로 다시 받습니다. `brew upgrade`로 내장 잠금이 바뀌면 `vox doctor`가 `vox init --repair`를 안내합니다. 런타임이 없으면 데몬은 `runtime/not_initialized`로 대기하고 훅이 “먼저 `vox init`을 실행해 주세요.”를 보여 줍니다. 워커 로그는 `~/Library/Caches/vox/worker.log`입니다. 8bit 양자화의 음질은 청취 검토 전이라 bf16으로 바뀔 수 있습니다.
 
@@ -123,12 +122,13 @@ vox mode [normal|focus|quiet|verbose|night]
 vox companion [on|off|toggle]
 vox dnd [on|off|toggle]
 vox mic [on|off|toggle]
+vox voice [<이름>|rotate|list]
+vox voice preview <이름>
 vox briefing <summary|explain|learn|review>
 vox briefing start <always|complex|on|off>
 vox briefing resume <on|off>
 vox briefing progress <초>
 vox english [on|off|toggle|speed <0.7-2.0>]
-vox english model <qwen|nano>
 vox english voice <이름|rotate|list>
 vox english voice preview <이름>
 vox english level <A2|B1|B2>
@@ -207,16 +207,16 @@ Claude와 Codex가 현재 대화에서 직접 문장을 작성하고 MCP `speak`
 
 ### 영어 듣기와 쉐도잉
 
-영어 모델의 기본값은 로컬 Qwen이라 감정과 어조가 그대로 전달됩니다. 목소리는 다음과 같이 고릅니다.
+영어 듣기도 로컬 Qwen으로 읽어 감정과 어조가 그대로 전달됩니다. 목소리는 다음과 같이 고릅니다.
 
 ```sh
 vox english on
-vox english voice vivian          # Qwen 선택과 목소리 고정을 함께 적용
+vox english voice vivian          # 영어 도우미 목소리 고정
 vox english voice list
 vox english voice preview serena  # 설정을 바꾸지 않고 작업 레인에서 한 문장 재생
 ```
 
-`vox english voice rotate`는 세션 순서에 따라 Vivian, Serena, Sohee, Ono Anna 중 한 명을 배정합니다. `vox english model nano`로 Bella를 사용하고 `vox english model qwen`으로 돌아오면 마지막 Qwen 선택을 유지합니다. 모델 선택과 영어 듣기 켜기는 독립적입니다.
+`vox english voice rotate`는 세션 순서에 따라 Vivian, Serena, Sohee, Ono Anna 중 한 명을 배정합니다.
 
 Qwen 영어 도우미와 훅 알림에는 `englishVoice`를 사용합니다. 작업 레인의 명시적인 화자와 영한 번역의 한국어 화자는 유지합니다. normal·verbose 모드에서 별도 어조가 없는 중립 도우미 안내는 활기차게 읽습니다. 결정 요청은 예외이며, 에이전트가 지정한 우려·안도 등의 감정은 그대로 전달합니다. 합성과 미리 듣기는 이 Mac에서 처리합니다.
 
@@ -300,8 +300,8 @@ vox status
 | `voiceSpeeds` | 역할별 속도. 비어 있으면 요청의 `speed` | 설치가 비워 둡니다 |
 | `earcons` | 결정 대기·주의·실패·완료 알림 앞의 짧은 효과음. 기본 켜짐, 음소거면 나지 않습니다. 45초를 넘긴 도우미 발화를 버릴 때도 완료음을 한 번 냅니다. 결정 대기·다시 듣기·작업 레인은 내지 않습니다 | 설정 파일에서 `"earcons": false` |
 | `micSync` | 다른 앱이 마이크를 쓰는 동안(통화·회의) 유효 모드를 최소 quiet로 올립니다. 녹음하지 않고 사용 여부만 읽습니다(macOS 14.2+). 기본 꺼짐 | `vox mic on` |
-| `english` · `englishSpeed` | 영어 듣기 모드. `englishModel`(qwen 기본 또는 nano)에 따라 브리핑과 고정 알림을 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. `vox init`으로 Nano를 받을 때까지 Qwen으로 읽습니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
-| `companionVoice` | 도우미 목소리를 하나로 고정합니다(Qwen3-TTS 화자 또는 `F1`–`M5`). 고정하면 세션마다 돌지 않고 훅 알림도 같은 목소리입니다. 비어 있거나 모르는 이름이면 지금처럼 세션마다 순환합니다 | 설정 파일에서 `"companionVoice": "ryan"` |
+| `english` · `englishSpeed` | 영어 듣기 모드. 브리핑과 고정 알림을 `englishVoice`(기본 vivian) 목소리로 읽고 `englishSpeed`(0.7–2.0, 기본 0.9)로 재생합니다. 기본 꺼짐 | `vox english on` · `vox english speed 0.8` |
+| `companionVoice` | 도우미 목소리를 하나로 고정합니다(Qwen3-TTS 화자 또는 `F1`–`M5`). 고정하면 세션마다 돌지 않고 훅 알림도 같은 목소리입니다. 비어 있거나 모르는 이름이면 지금처럼 세션마다 순환합니다 | `vox voice ryan` · 순환으로 되돌리기 `vox voice rotate` · 미리 듣기 `vox voice preview aiden` |
 | `nightWhisper` | night 모드에서 Qwen3-TTS `instruct`에 속삭이는 부드러운 전달 지시를 합칩니다. 기본 꺼짐 | 설정 파일에서 `"nightWhisper": true` |
 | `briefingReminder` | 에이전트가 말없이 `longTurnSeconds` 넘게 걸린 턴을 끝내려 하면 Stop 훅이 한 번 되돌려 `speak` 브리핑을 요청합니다(Claude와 Grok은 `additionalContext`, Codex는 `decision: block`). 되돌린 뒤에도 말하지 않으면 기존 완료 알림이 나옵니다. quiet·night·음소거에서는 되돌리지 않습니다. 모델 호출이 한 번 늘어서 기본 꺼짐 | 설정 파일에서 `"briefingReminder": true` |
 | `permissionRelay` | Claude Code 채널 권한 중계. 켜고 `claude --dangerously-load-development-channels server:vox`로 실행하면 도구 승인 요청이 vox로 중계되고 `vox allow`·`vox deny`로 답할 수 있습니다(터미널 대화상자도 그대로 열려 있고 먼저 온 답이 쓰입니다). Channels는 research preview이고, Team·Enterprise는 관리자가 `channelsEnabled`를 켜야 합니다. 기본 꺼짐 | 설정 파일에서 `"permissionRelay": true` |
