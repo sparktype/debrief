@@ -18,7 +18,8 @@ Rust 실행 파일 `vox`가 헤드리스 LaunchAgent, MCP (`speak` · `install`)
 
 **2026-12-09 개정: Python은 추론 워커 한정으로만 허용합니다.** 워커는 `vox init`이 uv로 만드는 `~/.vox/runtime/` venv에서 실행되고, 해시 고정 `requirements.lock`으로 의존성을 고정합니다. 훅·MCP·데몬·큐·재생은 계속 Rust입니다. `hook_voice`, `tts_server`, pytest, FastAPI, Whisper, LLM 요약은 여전히 재도입하지 마세요. 워커 밖의 Python(훅·MCP·래퍼 스크립트)도 금지입니다.\
 **Candle 경로(`QwenEngine`, `qwen_tts`, `candle-*`, WSOLA, 첫 청크 분할)는 제거되었습니다.** 같은 머신·96자 첫 문장·각 1~2회 실측에서 Candle F16은 RTF 1.4~1.6(첫 청크 9.5~25초), mlx-audio 8bit는 RTF 0.36(스트리밍 첫 청크 약 0.75초)이었습니다(양자화·speed 차이가 있는 비교). 근거는 `docs/superpowers/specs/2026-12-09-mlx-worker-design.md`입니다.\
-**Swift 소스(`Sources/`, `SwiftTests/`, `Package.swift`)와 이전 Supertonic 3 / ONNX Runtime(`ort`) 백엔드는 제거되었습니다.** 재도입하지 마세요.
+**Swift 소스(`Sources/`, `SwiftTests/`, `Package.swift`)와 이전 Rust Supertonic 3 / ONNX Runtime(`ort`) 백엔드는 제거되었습니다.** 재도입하지 마세요.\
+**2026-12-17 개정: 언어별 엔진 선택.** Supertonic 3은 추론 워커(`worker.py`) 안의 Python 의존성(`supertonic`, `onnxruntime`)으로만 허용합니다. Rust 쪽 `ort`·Candle·WSOLA는 계속 금지입니다. 근거는 `docs/superpowers/specs/2026-12-17-multi-engine-tts-design.md`입니다.
 
 ## 툴체인 (필수)
 
@@ -51,12 +52,15 @@ cargo build --release
 7. `docs/superpowers/specs/2026-07-22-reflective-companion-design.md` — lane · emotion · 도우미 음성 (태도·타이밍은 2026-09-29 턴 브리핑으로 대체)
 8. `docs/superpowers/specs/2026-09-30-rust-rewrite-design.md` — Rust 재작성: 크레이트 경계, 동기 동시성 모델, 배포 파이프라인 (Supertonic/ONNX 부분은 대체됨)
 8a. `docs/superpowers/specs/2026-12-09-mlx-worker-design.md` — MLX 추론 워커(Python 금지 원칙 개정), `vox init`, 워커 프로토콜, Candle 제거(개정 1)
+8b. `docs/superpowers/specs/2026-12-17-settings-ui-design.md` — 설정은 `vox ui`에서만(CLI 설정 명령 제거)
+8c. `docs/superpowers/specs/2026-12-17-multi-engine-tts-design.md` — 언어별 엔진 선택(Qwen3·Ming·Supertonic), 워커 프로토콜 2, 재시작 때 모델 다운로드
 9. `docs/archive/` — 폐기된 Python 시대 문서 (제품 진실 아님)
 
 ## 제품 경계
 
 **포함**
 
+- 언어별 엔진(`koreanEngine`·`englishEngine`, `qwen`|`ming`|`supertonic`, 기본 `qwen`, 모르는 값은 `qwen`): `vox ui` 음성 탭에서 고릅니다. 영어 엔진은 영어 듣기 모드의 영어 원문에만 쓰고 나머지(번역 포함)는 한국어 엔진입니다. Ming은 mlx-audio의 `mlx-community/Ming-3.0-tts-0.5B-8bit`(내장 목소리 `US_Emma`·`US_James`·`UK_George`·`UK_Charlotte`·`US_Stella`, `instruct`·`speed`는 쓰지 않음), Supertonic은 PyPI `supertonic`(`Supertone/supertonic-3`, `F1`–`F5`·`M1`–`M5`, 문장 전체를 한 청크로)이며 둘 다 44.1 kHz입니다. 저장소·리비전·폴더는 `TtsEngine::model()`·`model_directory()` 한 곳. 다른 엔진의 목소리 이름은 `TtsEngine::resolve_voice`가 가까운 목소리로 바꿉니다. 워커 프로토콜 2: `synthesize`에 `engine`(·`model_dir`), `chunk`에 `sample_rate`, 오류 코드 `model_missing`. 데몬은 모델이 준비된 엔진 폴더만 워커에 넘기고(`TtsEngine::ready_extra_engines`) 없는 엔진·실패한 문장(소리가 나가기 전)은 Qwen으로 읽습니다. 모델은 `vox restart`(·`vox ui`의 `r`)가 재시작 전에 앞에서 받고(`download_selected_models`), 데몬·`vox init`·`vox install`은 받지 않습니다. `doctor`는 고른 엔진에 `runtime.model.<engine>`을 봅니다
 - **Qwen3-TTS 1.7B CustomVoice**(기본 `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, 저장소 상수 `MLX_MODEL_REPO` 한 곳)를 mlx-audio 워커로 실행(`MlxBackend`, 24 kHz, 문장마다 요청 하나, 스트리밍 청크 재생, `speed`는 모델 인자로 전달) + 오디오 재생 (`cpal`). 워커 프로토콜은 stdin/stdout 한 줄 JSON(`synthesize`·`cancel`·`shutdown` / `ready`·`chunk`·`done`·`error`)이고 stdin이 닫히면 워커도 끝납니다. 연속 2회 spawn·사망 실패 시 60초간 재시작하지 않습니다
 - MCP `speak` (`text`, 선택 `voice`(Qwen3-TTS 화자 `sohee`·`ryan`·`aiden`·`serena`·`vivian`·`eric`·`dylan`·`ono_anna`·`uncle_fu` 또는 레거시 별칭 `F1`–`M5`, companion은 `companionVoice` 또는 세션 순환 목소리)/`emotion`(10종: `neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`)/`tone`(200자 이하 자연어 어조·전달 스타일 지시)/`speed`(기본 0.93, 0.7–2.0)/`volume`(기본 0.85, 0.0–1.0)/`priority`/`lane`/`session`/`intent`). `intent: "decision"`(main 전용)은 결정 효과음과 함께 quiet·night·도우미 꺼짐을 뚫고 mute만 막습니다. 응답은 `{"ok":true,"mode":…}`(+`muted`, 모드가 올라갔을 때만 `reason`) + MCP `install` (`hosts`, `repair`)
 - Unix domain socket (`~/Library/Application Support/vox/vox.sock`) + `vox daemon`의 `ResidentService` (LaunchAgent `com.vox.tts`, `gui/<uid>`)
@@ -86,7 +90,7 @@ cargo build --release
 
 - STT / Whisper / 마이크 녹음 (사용 중 여부 판독만 예외)
 - vox 자체 텍스트 생성(LLM 호출)이나 외부 판단 모델(`decide` 등)에 의한 요약·브리핑·침묵 판단·추천
-- 추론 워커 밖의 Python / Node / ONNX Runtime / Supertonic 3 / Candle·`qwen_tts` / WSOLA / FastAPI / Prometheus / DLQ
+- 추론 워커 밖의 Python / Node / ONNX Runtime / Supertonic 3(워커 안 Python 의존성만 허용) / Candle·`qwen_tts` / WSOLA / FastAPI / Prometheus / DLQ
 - HTML comment speech envelope / Stop·SubagentStop speech extraction
 - PreToolUse / PostToolUse
 - `vox init [--repair]`: uv 확인 → 디스크 여유(약 5GB) → `uv python install 3.12`·venv → `uv pip` 해시 고정 설치 → 워커·잠금·`runtime.json` 기록 → 모델 다운로드(이어받기) → `ready` 핸드셰이크. 멱등이며 오류 코드는 `runtime/uv_missing`·`runtime/disk_space`·`runtime/install_failed`·`runtime/model_download_failed`·`runtime/handshake_failed`입니다. 일반 `vox init`도 어긋난 부분을 고치고 항상 핸드셰이크하며, `--repair`는 핸드셰이크가 실패하면 venv를 다시 만들고 모델을 강제로 다시 받습니다(`--force`). 성공하면 LaunchAgent가 있을 때 데몬을 다시 시작하고 파킹 오류를 지웁니다. `vox install`은 모델을 받지 않고 호스트 배선만 하며, 설치는 항상 멱등 수리라 `vox install --repair`는 호환용 플래그입니다(MCP `install`의 `repair`도 같음). 데몬은 시작할 때 `worker.py`만 내장본과 다르면 스스로 다시 씁니다(네트워크 없음). 런타임이 없으면 데몬은 `runtime/not_initialized`로 파킹하고(`vox install`은 이 데몬을 다시 등록하지 않음) 훅은 `vox restart` 대신 “먼저 `vox init`을 실행해 주세요.”를 `systemMessage`로 냅니다. `doctor`는 `runtime.uv`·`runtime.venv`·`runtime.lock`·`runtime.model`·`runtime.worker`를 보고, 내장 잠금 해시가 매니페스트와 다르면(업그레이드 뒤) `vox init --repair`를 안내합니다. 옛 Candle 모델 디렉터리(`~/.vox/models/qwen3-tts-1.7b-customvoice`)가 남아 있으면 `[안내] runtime.legacy_model`로 경로·크기와 지워도 된다는 안내만 하고 자동으로 지우지 않습니다. `vox status`에는 “음성 런타임” 줄이 있고, `status --line`은 데몬 무응답·런타임 미준비면 `vox init 필요`를 냅니다
@@ -143,6 +147,6 @@ MCP가 이미 되면 `install` 도구로 repair 가능합니다. Hook·MCP comma
 ## 구현 규칙
 
 1. 동작 변경 전 실패 테스트 먼저 (TDD).
-2. Python은 추론 워커(`worker.py`) 하나로만 쓰고 훅·MCP·래퍼에 늘리지 않습니다. shell 런타임 래퍼, ONNX Runtime / Supertonic 3, Candle·`qwen_tts`·WSOLA를 다시 넣지 않습니다.
+2. Python은 추론 워커(`worker.py`) 하나로만 쓰고 훅·MCP·래퍼에 늘리지 않습니다. shell 런타임 래퍼, Rust 쪽 ONNX Runtime(`ort`) / Supertonic 3, Candle·`qwen_tts`·WSOLA를 다시 넣지 않습니다(Supertonic은 워커의 Python 의존성으로만).
 3. 사용자 노출 문자열은 경어체를 유지합니다.
 4. 완료 주장은 `cargo test --workspace`, `cargo clippy --workspace --all-targets`와 release 빌드 성공 이후에만.

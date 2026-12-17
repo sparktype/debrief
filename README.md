@@ -162,7 +162,7 @@ vox 0.12.0
 
 | 명령 | 동작 |
 | --- | --- |
-| `vox ui` | 설정은 모두 여기서 바꿉니다. 위 박스에 데몬·모델·첫 소리 지연, 아래 탭 네 개 — **기본**(음소거·모드·도우미 음성·방해금지·마이크 연동), **브리핑**(방식·시작 브리핑·압축 후 브리핑·진행 알림 간격), **영어**(영어 듣기·속도·수준·용어 설명·반복·영한·문장 사이 쉼), **음성**(도우미 목소리·영어 목소리). ↑↓ 이동, ←→/Enter 변경, `Tab`/`Shift+Tab`·`1`–`4` 탭, `p` 미리 듣기, `r` 재시작, `i` 설치(둘 다 y/N 확인 뒤 기존 명령 출력 그대로), `q` 닫기. 바꾸면 바로 저장되고 다음 발화부터 적용됩니다. 도우미 음성을 꺼도 work lane은 음소거가 아니면 재생됩니다. 예전 설정 명령(`vox mute`·`vox mode`·`vox companion`·`vox dnd`·`vox mic`·`vox voice`·`vox briefing`·`vox english`)은 “이 설정은 vox ui에서 바꿔 주세요.”를 내고 종료 코드 64입니다. |
+| `vox ui` | 설정은 모두 여기서 바꿉니다. 위 박스에 데몬·모델·첫 소리 지연, 아래 탭 네 개 — **기본**(음소거·모드·도우미 음성·방해금지·마이크 연동), **브리핑**(방식·시작 브리핑·압축 후 브리핑·진행 알림 간격), **영어**(영어 듣기·속도·수준·용어 설명·반복·영한·문장 사이 쉼), **음성**(한국어 모델·한국어 목소리·영어 모델·영어 목소리). ↑↓ 이동, ←→/Enter 변경, `Tab`/`Shift+Tab`·`1`–`4` 탭, `p` 미리 듣기, `r` 재시작, `i` 설치(둘 다 y/N 확인 뒤 기존 명령 출력 그대로), `q` 닫기. 바꾸면 바로 저장되고 다음 발화부터 적용됩니다. 도우미 음성을 꺼도 work lane은 음소거가 아니면 재생됩니다. 예전 설정 명령(`vox mute`·`vox mode`·`vox companion`·`vox dnd`·`vox mic`·`vox voice`·`vox briefing`·`vox english`)은 “이 설정은 vox ui에서 바꿔 주세요.”를 내고 종료 코드 64입니다. |
 | `vox skip` | 지금 재생 중인 발화만 끊고 다음 발화는 이어서 재생합니다. `--all`이면 대기열도 비웁니다. Claude·Codex·Grok에서 새 프롬프트를 보내면 그 세션의 지난 도우미 브리핑은 자동으로 끊깁니다(결정 대기·알림·다른 세션 발화는 그대로). Grok에서 사용자가 턴을 끊으면(`StopCancelled`의 `user_interrupt`) 그 세션 브리핑도 끊습니다. |
 | `vox replay` | 최근 재생한 발화 n개(1–10, 기본 1)를 오래된 순서로 다시 들려줍니다. 기록은 데몬 메모리에만 있어 재시작하면 비워집니다. |
 | `vox allow` / `vox deny` | `permissionRelay`로 중계된 Claude Code 권한 요청에 답합니다. id 없이 실행하면 대기 요청이 하나일 때 도구·설명·입력 미리보기를 보여 주고 한 번 더 묻습니다. 여럿이면 id 목록을 보여 줍니다. 10분 넘은 요청은 버립니다. |
@@ -171,7 +171,7 @@ vox 0.12.0
 | `vox doctor` | 진단입니다. `runtime.uv`·`runtime.venv`·`runtime.lock`·`runtime.model`·`runtime.worker`도 봅니다. 정상이 아닌 항목이 있으면 종료 코드 1입니다. 소켓 파일이 있어도 연결되지 않으면 `socket.unreachable`(복구 `vox restart`)입니다. |
 | `vox start` | 있는 plist만 부트스트랩합니다. plist가 없으면 `vox install`을 안내하고 종료 코드 1입니다. 이미 실행 중이면 프로세스를 바꾸지 않습니다. |
 | `vox stop` | 에이전트를 끄고 bootout 합니다. 실행 파일과 plist는 남습니다. |
-| `vox restart` | 실행 중이어도 에이전트를 내렸다가 다시 올립니다. 실행 파일·plist·설정은 바꾸지 않고, 데몬 메모리의 다시 듣기 기록은 사라집니다. `brew upgrade` 후 새 바이너리를 데몬에 적용할 때 실행하며, 소스 빌드만 `vox install`로 복사합니다. |
+| `vox restart` | 음성 탭에서 고른 모델(Ming·Supertonic) 중 아직 없는 것을 먼저 진행 상황을 보이며 받은 뒤, 실행 중이어도 에이전트를 내렸다가 다시 올립니다. 받기에 실패하면 그 엔진은 Qwen3로 읽고 재시작은 그대로 합니다. 실행 파일·plist·설정은 바꾸지 않고, 데몬 메모리의 다시 듣기 기록은 사라집니다. `brew upgrade` 후 새 바이너리를 데몬에 적용할 때 실행하며, 소스 빌드만 `vox install`로 복사합니다. |
 | `vox uninstall` | 배선을 제거하고, 다이제스트가 설치 기록과 같은 실행 파일만 지웁니다. |
 
 ### Claude와 Codex의 작업 브리핑
@@ -186,6 +186,10 @@ Claude와 Codex가 현재 대화에서 직접 문장을 작성하고 MCP `speak`
 | 작업 종료 | `summary`는 결과와 다음 행동, 기본 `explain`은 구현 이유, `learn`은 관련 개념과 예시, `review`는 위험과 검증 방법을 강조합니다 | 방식 |
 
 추가 브리핑은 도우미가 켜진 normal·verbose 모드에서 요청합니다. 시작·복원·진행 발화가 있어도 최종 브리핑은 별도로 요청합니다. 설정 파일 키는 `briefingStart`, `briefingStartAlways`, `briefingResume`, `progressIntervalSeconds`, `briefingStyle`입니다.
+
+### 언어별 모델
+
+`vox ui` 음성 탭에서 한국어와 영어를 읽을 모델을 따로 고릅니다. 후보는 Qwen3(기본), Ming-3.0-tts 0.5B(또렷한 발음, 내장 목소리 `US_Emma`·`US_James`·`UK_George`·`UK_Charlotte`·`US_Stella`), Supertonic 3(`F1`–`F5`·`M1`–`M5`)입니다. 영어 모델은 영어 듣기 모드의 영어 원문에만 쓰고, 그 밖의 발화와 영한 번역은 한국어 모델로 읽습니다. 고른 모델이 없으면 화면에 “재시작 때 받음”이 보이고, `vox restart`(또는 화면의 `r`)가 받습니다(Ming 약 1.8GB, Supertonic 약 0.4GB). 모델이 없거나 합성에 실패한 문장은 Qwen3로 읽습니다. Ming은 감정·어조 지시와 빠르기를 쓰지 않고, Supertonic은 문장을 다 만든 뒤에 재생해 첫 소리가 1~3초 늦을 수 있습니다. 설정 키는 `koreanEngine`·`englishEngine`(`qwen`·`ming`·`supertonic`)입니다.
 
 ### 영어 듣기와 쉐도잉
 

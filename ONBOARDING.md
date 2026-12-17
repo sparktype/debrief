@@ -84,7 +84,7 @@ Settings live in `~/.vox/config.json`, and the model lives in `~/.vox/models/qwe
 | `muted`, `mode`, `companionEnabled`, `dndSync`, `micSync` | `vox ui` Basic tab |
 | `briefingStyle`, `briefingStart`, `briefingResume`, `progressIntervalSeconds` | `vox ui` Briefing tab |
 | `english`, `englishSpeed`, `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs` | `vox ui` English tab |
-| `companionVoice`, `englishVoice` | `vox ui` Voice tab |
+| `koreanEngine`, `englishEngine`, `companionVoice`, `englishVoice` | `vox ui` Voice tab (engines: `qwen`, `ming`, `supertonic`; a missing model downloads on the next `vox restart`, and until then that language reads with Qwen3) |
 
 `volumeCeilings`, `categoryVoices`, `voiceSpeeds`, `companionVoice`, `nightWhisper`, `earcons`, `briefingReminder`, `permissionRelay`, and `pronunciations` (defaults: `vox` → `복스`, plus Codex/Grok/MCP) are stored in the same file. Playback uses the voice on each `speak` call. Companion playback follows `companionVoice` if set, otherwise the per-session rotation in `~/Library/Application Support/vox/session-voices.json`. Work-lane role voices follow the catalog in [README.md](README.md).
 

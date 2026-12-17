@@ -56,7 +56,7 @@ docs/archive/                 superseded Python-era designs (not product truth)
 .github/workflows/release.yml tag push (v*) runs tests/clippy, builds a release tarball + SHA-256 checksum
 ```
 
-The pre-rewrite Swift sources (`Sources/`, `SwiftTests/`, `Package.swift`) and the previous Supertonic 3 / ONNX Runtime (`ort`) backend have been removed.
+The pre-rewrite Swift sources (`Sources/`, `SwiftTests/`, `Package.swift`) and the previous Rust Supertonic 3 / ONNX Runtime (`ort`) backend have been removed. Since 2026-12-17 Supertonic 3 may run only inside the Python worker (`supertonic`, `onnxruntime` in `requirements.lock`) as one of the per-language engines (see `docs/superpowers/specs/2026-12-17-multi-engine-tts-design.md`).
 
 ## Process model
 
@@ -187,7 +187,7 @@ Inspect the release binary with `file target/aarch64-apple-darwin/release/vox`. 
 - Codex hook trust (`codex_trust.rs`) hashes the normalized command identity the way Codex main did in 2026-10, including `async: false`. SessionEnd and Interrupt clamp timeout to 1–3. Look up the current group and handler index only. Do not recommend `--dangerously-bypass-hook-trust`.
 - Do not persist hook payload text or synthesized audio.
 - Preserve unrelated host settings and modified installed files.
-- Python is allowed only as the single inference worker (`worker.py`). Do not add Python to hooks, MCP, or wrappers, and do not reintroduce Node, ONNX Runtime / Supertonic 3, Candle / `qwen_tts`, WSOLA, HTTP TTS servers, STT, or HTML speech envelopes.
+- Python is allowed only as the single inference worker (`worker.py`). Do not add Python to hooks, MCP, or wrappers, and do not reintroduce Node, Rust-side ONNX Runtime (`ort`) / Supertonic 3 (the worker's Python dependency is the only allowed form), Candle / `qwen_tts`, WSOLA, HTTP TTS servers, STT, or HTML speech envelopes.
 - Run `cargo test --workspace`, `cargo clippy --workspace --all-targets`, and the release build before claiming completion.
 
 ## Active specs
