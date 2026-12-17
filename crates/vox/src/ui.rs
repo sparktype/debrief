@@ -11,6 +11,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 use vox_core::configuration::BriefingSetting;
+use vox_core::tts_engine::TtsEngine;
 use vox_core::{
     ConfigurationCommandError, ConfigurationCommands, VoxCommand, VoxConfiguration, VoxMode,
     VoxPaths, VoxVersion,
@@ -82,7 +83,12 @@ impl Tab {
                 Item::Bilingual,
                 Item::Shadowing,
             ],
-            Tab::Voice => &[Item::Voice, Item::EnglishVoice],
+            Tab::Voice => &[
+                Item::KoreanEngine,
+                Item::Voice,
+                Item::EnglishEngine,
+                Item::EnglishVoice,
+            ],
         }
     }
 }
@@ -105,7 +111,9 @@ pub enum Item {
     Repeat,
     Bilingual,
     Shadowing,
+    KoreanEngine,
     Voice,
+    EnglishEngine,
     EnglishVoice,
 }
 
@@ -128,7 +136,9 @@ impl Item {
             Item::Repeat => "반복",
             Item::Bilingual => "영한",
             Item::Shadowing => "문장 사이 쉼",
-            Item::Voice => "도우미 목소리",
+            Item::KoreanEngine => "한국어 모델",
+            Item::Voice => "한국어 목소리",
+            Item::EnglishEngine => "영어 모델",
             Item::EnglishVoice => "영어 목소리",
         }
     }
@@ -144,7 +154,9 @@ impl Item {
                 | Item::EnglishSpeed
                 | Item::EnglishLevel
                 | Item::Shadowing
+                | Item::KoreanEngine
                 | Item::Voice
+                | Item::EnglishEngine
                 | Item::EnglishVoice
         )
     }
@@ -242,6 +254,8 @@ impl QuickSettings {
             Item::Repeat => on_off(c.english_repeat),
             Item::Bilingual => on_off(c.english_bilingual),
             Item::Shadowing => format!("{}ms", c.shadowing_ms),
+            Item::KoreanEngine => self.engine_text(c.korean_engine),
+            Item::EnglishEngine => self.engine_text(c.english_engine),
             Item::Voice => c
                 .companion_voice
                 .clone()
@@ -250,6 +264,15 @@ impl QuickSettings {
                 "rotate" => "순환".to_string(),
                 voice => voice.to_string(),
             },
+        }
+    }
+
+    /// 모델이 아직 없으면 다음 재시작 때 받는다는 것을 함께 보인다.
+    fn engine_text(&self, engine: TtsEngine) -> String {
+        if engine == TtsEngine::Qwen || engine.model_ready(&self.home) {
+            engine.label().to_string()
+        } else {
+            format!("{} · 재시작 때 받음", engine.label())
         }
     }
 
@@ -359,13 +382,9 @@ impl QuickSettings {
                 SHADOWING_MAX,
             ))),
             Item::Voice => {
-                // 0번은 세션마다 순환(None), 그 뒤는 Qwen 화자.
+                // 0번은 세션마다 순환(None), 그 뒤는 한국어 엔진의 목소리.
                 let mut choices: Vec<Option<String>> = vec![None];
-                choices.extend(
-                    VoxCommand::english_voices()
-                        .into_iter()
-                        .map(|v| Some(v.into())),
-                );
+                choices.extend(c.korean_engine.voices().iter().map(|v| Some(v.to_string())));
                 let at = choices
                     .iter()
                     .position(|v| *v == c.companion_voice)
@@ -373,9 +392,17 @@ impl QuickSettings {
                 let next = choices[step(at, choices.len(), forward)].clone();
                 briefing(BriefingSetting::CompanionVoice(next))
             }
+            Item::KoreanEngine => {
+                let next = TtsEngine::ALL[step(engine_index(c.korean_engine), 3, forward)];
+                briefing(BriefingSetting::KoreanEngine(next))
+            }
+            Item::EnglishEngine => {
+                let next = TtsEngine::ALL[step(engine_index(c.english_engine), 3, forward)];
+                briefing(BriefingSetting::EnglishEngine(next))
+            }
             Item::EnglishVoice => {
                 let mut choices = vec!["rotate"];
-                choices.extend(VoxCommand::english_voices());
+                choices.extend(c.english_engine.voices());
                 briefing(BriefingSetting::EnglishVoice(cycle(
                     &choices,
                     &c.english_voice,
@@ -393,6 +420,13 @@ impl QuickSettings {
             Err(_) => self.message = Some(SAVE_FAILED.to_string()),
         }
     }
+}
+
+fn engine_index(engine: TtsEngine) -> usize {
+    TtsEngine::ALL
+        .iter()
+        .position(|e| *e == engine)
+        .unwrap_or(0)
 }
 
 fn step(at: usize, len: usize, forward: bool) -> usize {
@@ -781,6 +815,52 @@ mod tests {
             saved(home.path()).english_voice,
             VoxCommand::english_voices()[0]
         );
+    }
+
+    #[test]
+    fn korean_engine_cycles_and_its_voice_list_follows() {
+        use vox_core::tts_engine::TtsEngine;
+        let home = tempfile::tempdir().unwrap();
+        set(
+            home.path(),
+            BriefingSetting::CompanionVoice(Some("ryan".into())),
+        );
+        let mut state = state_at(home.path(), Item::KoreanEngine);
+        state.apply(Action::Next);
+        assert_eq!(saved(home.path()).korean_engine, TtsEngine::Ming);
+        state.apply(Action::Next);
+        let config = saved(home.path());
+        assert_eq!(config.korean_engine, TtsEngine::Supertonic);
+        assert_eq!(config.companion_voice, None);
+        let mut state = state_at(home.path(), Item::Voice);
+        state.apply(Action::Next);
+        assert_eq!(saved(home.path()).companion_voice.as_deref(), Some("F1"));
+    }
+
+    #[test]
+    fn english_voice_list_follows_the_english_engine() {
+        use vox_core::tts_engine::TtsEngine;
+        let home = tempfile::tempdir().unwrap();
+        set(home.path(), BriefingSetting::EnglishEngine(TtsEngine::Ming));
+        let mut state = state_at(home.path(), Item::EnglishVoice);
+        state.apply(Action::Next);
+        assert_eq!(saved(home.path()).english_voice, "US_Emma");
+    }
+
+    #[test]
+    fn engine_without_a_model_says_it_downloads_on_restart() {
+        use vox_core::tts_engine::TtsEngine;
+        let home = tempfile::tempdir().unwrap();
+        let state = QuickSettings::load(home.path());
+        assert_eq!(state.value_text(Item::KoreanEngine), "Qwen3");
+        set(home.path(), BriefingSetting::KoreanEngine(TtsEngine::Ming));
+        let state = QuickSettings::load(home.path());
+        assert_eq!(
+            state.value_text(Item::KoreanEngine),
+            "Ming · 재시작 때 받음"
+        );
+        TtsEngine::Ming.mark_model_ready(home.path()).unwrap();
+        assert_eq!(state.value_text(Item::KoreanEngine), "Ming");
     }
 
     #[test]
