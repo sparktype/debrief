@@ -64,3 +64,27 @@
 - [x] 추가 발견: 연결 직후 닫힌 클라이언트가 데몬 accept 루프를 끝내던 버그 수정
 - [ ] 사용자 실기기 확인: Codex `/hooks` 재신뢰 후 압축·중단, 데몬 끈 상태 경고, 음소거 중 데스크톱 알림, 리마인더, 채널 권한 중계
 - [ ] 릴리스 여부 결정
+
+## 2026-12-09 MLX 추론 워커 (Python 금지 원칙을 워커 한정으로 개정)
+- 스펙: `docs/superpowers/specs/2026-12-09-mlx-worker-design.md`
+- [x] 첫 청크 분할(40자) + 실측: Candle RTF 1.4~1.6, mlx-audio 8bit RTF 0.36 (스트리밍 첫 청크 0.75초)
+- [x] 스펙 문서·파일 소유 경계
+- [x] A. 워커 `worker.py` + 잠금 파일 (가짜 모드 포함)
+- [x] B. `MlxBackend` (TtsBackend, 워커 수명·취소·재시작 1회)
+- [x] C. `vox init [--repair]` + `doctor` 항목 + `runtime/not_initialized` 안내
+- [x] D. 통합: `main.rs` 엔진 교체, Candle 제거 여부 결정, CLAUDE.md·DEVELOPER·README 개정
+- [x] D-문서. CLAUDE.md·DEVELOPER·ONBOARDING·README·CHANGELOG(Unreleased)·기존 스펙 정오표 개정 (구현 항목은 스펙 근거 "설계"로 서술, 코드 확인 후 재검토)
+- [x] E. 상위 모델(opus) 전체 검토 → 지적 반영
+- [ ] 실기기: 8bit vs bf16 음질 청취, `vox init` 신규 환경, 워커 강제 종료 복구
+- [x] cargo test --workspace / clippy -D warnings / release 빌드
+- [x] opus 1·2차 검토 반영(개정 1·2), Candle 제거, 문서 개정
+- [x] opus 3차 확인 → 파킹 판정을 실제 런타임 상태로, repair 중 매니페스트 제거, 정상 시작 시 파킹 오류 정리, CHANGELOG 손상 복구
+- [ ] 실기기: `vox init` 신규 환경, 데몬 엔드투엔드 재생, 8bit 음질·청크 경계 청취, 워커 강제 종료 복구
+- [ ] 커밋(이름 변경 커밋 뒤 MLX 워커를 별도 커밋)
+
+## 2026-12-17 영어 듣기 Qwen 목소리 + 시작 브리핑 always (Codex에서 이어받음)
+- [x] `english_model`(nano|qwen)·`english_voice`(이름|rotate) 설정과 CLI, `voice list`·`voice preview`
+- [x] 데몬: Qwen 영어면 Nano 경로를 끄고 영어 화자 적용, 중립 도우미 안내는 Excited로
+- [x] 훅: `briefing start always` 지침, Qwen 영어면 감정 맞추기 지침
+- [x] cargo test --workspace 557건·clippy -D warnings·release 빌드
+- [ ] 실기기: `vox english voice preview` 청취, rotate 세션별 목소리 확인

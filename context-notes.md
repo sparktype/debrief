@@ -91,3 +91,26 @@
 - 5번 음성: 훅 PermissionRequest의 "권한 승인을 기다리고 있습니다."를 그대로 쓰고 중계는 따로 말하지 않는다(같은 순간 두 번 말하지 않게).
 - 5번 `write_frame`을 한 번의 `write_all`로 바꿨다. 판정 스레드와 응답이 같은 stdout을 쓰므로 Content-Length 헤더와 본문 사이에 끼어들지 않게 하기 위함.
 - 검증: 임시 DEBRIEF_HOME에서 `debrief mcp`에 initialize + permission_request를 넣고 `debrief deny <id>` → stdout에 판정 알림, 대기 파일 삭제 확인. 실제 Claude Code 채널 세션에서는 확인하지 않았다.
+
+## 2026-12-09 MLX 워커 도입 결정
+- 근거 실측(같은 머신, 96자 첫 문장): Candle F16 RTF 1.4~1.6, 첫 청크 9.5초(39자 분할)~25초(96자). mlx-audio 8bit RTF 0.36, 스트리밍 첫 청크 0.74~0.76초. 8bit 양자화·speed 1.0 대 0.93 등 비교 한계가 있고 각 1~2회 측정이다.
+- 사용자 결정: Python 금지 원칙을 깨고 mlx-audio 사용. 설치는 Homebrew 바이너리만, `vox init`이 uv로 런타임 + 모델까지.
+- 첫 청크 분할(`split_sentences_fast_start`, 40자)은 Candle 경로에서만 유효한 완화책이다. 워커로 가면 스트리밍이 대신하지만 폴백 가능성 때문에 남겨 둔다(D 단계에서 Candle 제거 시 같이 정리).
+- 모델 저장소·양자화는 상수 한 곳(`MLX_MODEL_REPO`)으로 둔다. bf16 전환은 청취 뒤 결정.
+- 프로젝트 CLAUDE.md는 팀 모델을 sonnet으로 한정하지만(HMG 사내 Opus 미지원) 이 작업의 최종 검토는 사용자가 상위 모델을 명시 요청했다. 구현 에이전트는 sonnet, 검토는 opus.
+
+## 2026-12-09 opus 검토 3회 반영 결정
+- 문장 사이 쉼은 `PcmBuffer.continues_sentence`로 데몬이 계속 소유한다. MlxBackend는 문장마다 요청 하나를 보내고, 길이(160자)·줄바꿈으로 잘린 조각은 첫 청크도 true. 종결부호 없이 끝난 줄은 다음 줄과 이어 읽는다(목록형 줄은 쉼 없이 붙는 부작용, 미해결).
+- 파킹 중 재등록 금지는 last-error 문자열이 아니라 `RuntimeState::inspect(..).healthy()`로 판정한다. 문자열은 훅 전송 실패로 덮어써지고(재등록 반복 → BTM 속도 제한), 낡아 남으면 재등록을 영구히 막았다(opus 3차 1·2번, 테스트로 재현 후 수정).
+- 파킹 오류(`runtime/*`, `daemon/start_failed`, 옛 `daemon/model_unavailable`)는 `vox init` 성공과 데몬 정상 시작 두 시점에 지운다.
+- `vox init --repair`가 venv를 지울 때 매니페스트도 지운다. 남겨 두면 `uv pip sync`가 실패해도 `healthy()`가 true였다(opus 3차 8번, 재현 후 수정).
+- 옛 Candle 모델 디렉터리는 doctor가 안내만 한다(사용자 결정). 자동 삭제 금지.
+- `vox install --repair`는 원래부터 동작 차이가 없었다(설치가 항상 멱등 수리). 호환용 플래그로만 남긴다.
+- CHANGELOG가 문서 편집 중 손상돼(0.8.4~0.1.3 복제, `@@LIM` 흔적) 복구했다. 이력 부분은 HEAD와 diff 동일 확인. 원본 백업은 스크래치패드.
+- 미해결(경미): 원문 선분할로 이모지·제로폭 문자 뒤 문장 경계를 못 잡음, 목록형 줄 쉼, 서로 다른 바이너리가 worker.py를 번갈아 덮어씀, 취소 직후 워커 사망이 합성 실패로 기록됨.
+
+## 2026-12-17 영어 듣기 Qwen 목소리
+- 기본 `englishModel`은 nano(기존 사용자 동작 유지). `vox english voice <이름>`은 Qwen 선택을 함께 적용하고, `model nano`→`model qwen`으로 돌아와도 마지막 목소리를 유지한다.
+- rotate는 기존 세션 순환 순서(`SessionVoiceRotation::ORDER`)의 위치로 여성 4명(vivian·serena·sohee·ono_anna) 중 하나를 고른다. 새 상태 파일 없이 세션 고정이 유지된다.
+- 활기(Excited) 기본값은 중립·어조 없음·도우미 레인·normal/verbose·결정 아님일 때만. 에이전트가 고른 감정이 이긴다.
+- 미리 듣기는 영어 켜짐 + qwen일 때만 허용(데몬이 영어 화자를 쓰는 조건과 같음). 설정은 바꾸지 않는다.
