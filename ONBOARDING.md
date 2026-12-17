@@ -53,7 +53,7 @@ vox install --repair
 
 ```sh
 vox status [--line]
-vox ui                          # boxed quick-settings screen (arrows to change, q to close)
+vox ui                          # boxed status + quick settings (arrows change, r restart, i install, q close)
 vox mode [normal|focus|quiet|verbose|night]
 vox mute [on|off|toggle]
 vox session off|on|list|clear   # mute only the chat that sends the next prompt within 5 minutes

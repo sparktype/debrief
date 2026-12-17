@@ -1,9 +1,10 @@
 // vox ui: 자주 바꾸는 설정 7개를 박스 화면에서 키보드로 바꾸는 빠른 설정 TUI
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::{execute, terminal};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
@@ -68,6 +69,8 @@ pub enum Action {
     Next,
     Prev,
     Preview,
+    Restart,
+    Install,
     Quit,
 }
 
@@ -81,6 +84,8 @@ pub fn action_for(key: KeyEvent) -> Option<Action> {
         KeyCode::Right | KeyCode::Char('l') | KeyCode::Enter | KeyCode::Char(' ') => Action::Next,
         KeyCode::Left | KeyCode::Char('h') => Action::Prev,
         KeyCode::Char('p') => Action::Preview,
+        KeyCode::Char('r') => Action::Restart,
+        KeyCode::Char('i') => Action::Install,
         KeyCode::Char('q') | KeyCode::Esc => Action::Quit,
         _ => return None,
     })
@@ -135,7 +140,7 @@ impl QuickSettings {
             Action::Down => self.selected = (self.selected + 1) % len,
             Action::Next => self.change(true),
             Action::Prev => self.change(false),
-            Action::Preview => {}
+            Action::Preview | Action::Restart | Action::Install => {}
         }
         true
     }
@@ -195,9 +200,22 @@ fn step(at: usize, len: usize, forward: bool) -> usize {
 }
 
 pub type Preview = fn(&Path, String) -> Result<(), &'static str>;
+/// 결과를 터미널에 직접 출력하는 기존 CLI 명령(`vox restart`, `vox install`).
+pub type Command = fn(&Path) -> i32;
+
+const RESTART_PROMPT: &str =
+    "vox 데몬을 다시 시작합니다. 재생 중인 말과 다시 듣기 기록이 사라집니다. 계속할까요? [y/N] ";
+const INSTALL_PROMPT: &str =
+    "Claude·Codex·Grok 설정에 vox 훅과 MCP를 다시 설치합니다. 계속할까요? [y/N] ";
 
 /// `status`는 그릴 때마다 불러 설정을 바꾼 뒤에도 위 박스가 맞게 한다.
-pub fn run(home: &Path, status: impl Fn() -> String, preview: Preview) -> i32 {
+pub fn run(
+    home: &Path,
+    status: impl Fn() -> Vec<(&'static str, String)>,
+    preview: Preview,
+    restart: Command,
+    install: Command,
+) -> i32 {
     if !std::io::stdout().is_terminal() {
         eprintln!("vox ui는 터미널에서 실행해 주세요.");
         return 1;
@@ -225,6 +243,16 @@ pub fn run(home: &Path, status: impl Fn() -> String, preview: Preview) -> i32 {
                 .unwrap_or_else(|| VoxCommand::english_voices()[0].to_string());
             state.message = preview(home, voice).err().map(str::to_string);
         }
+        let outside = match action {
+            Action::Restart => Some((RESTART_PROMPT, restart)),
+            Action::Install => Some((INSTALL_PROMPT, install)),
+            _ => None,
+        };
+        if let Some((prompt, command)) = outside {
+            if let Err(error) = run_outside(&mut terminal, home, prompt, command) {
+                break Err(error);
+            }
+        }
         if !state.apply(action) {
             break Ok(());
         }
@@ -239,20 +267,54 @@ pub fn run(home: &Path, status: impl Fn() -> String, preview: Preview) -> i32 {
     }
 }
 
-const HELP: &str = "↑↓ 이동 · ←→/Enter 변경 · p 목소리 미리 듣기 · q 닫기";
+/// 박스 화면을 잠시 내려 확인을 받고 기존 명령의 출력을 그대로 보여 준 뒤 돌아온다.
+fn run_outside(
+    terminal: &mut ratatui::DefaultTerminal,
+    home: &Path,
+    prompt: &str,
+    command: Command,
+) -> std::io::Result<()> {
+    ratatui::restore();
+    print!("{prompt}");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    if matches!(answer.trim(), "y" | "Y" | "yes") {
+        command(home);
+    } else {
+        println!("취소했습니다.");
+    }
+    print!("Enter를 누르면 돌아갑니다.");
+    std::io::stdout().flush()?;
+    std::io::stdin().read_line(&mut answer)?;
+    // init을 다시 부르면 패닉 훅이 겹치므로 raw 모드와 대체 화면만 되살린다.
+    terminal::enable_raw_mode()?;
+    execute!(std::io::stdout(), terminal::EnterAlternateScreen)?;
+    terminal.clear()
+}
+
+const HELP: &str = "↑↓ 이동 · ←→ 변경 · p 듣기 · r 재시작 · i 설치 · q 닫기";
+const STATUS_LABEL_WIDTH: usize = 9;
 const LABEL_WIDTH: usize = 16;
 
-pub fn draw(frame: &mut Frame, state: &QuickSettings, status: &str) {
+pub fn draw(frame: &mut Frame, state: &QuickSettings, status: &[(&str, String)]) {
     let [status_area, settings_area, help_area] = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(status.len() as u16 + 2),
         Constraint::Length(Item::ALL.len() as u16 + 2),
         Constraint::Length(1),
     ])
     .areas(frame.area());
 
+    let status_lines: Vec<Line> = status
+        .iter()
+        .map(|(label, value)| {
+            let pad = STATUS_LABEL_WIDTH.saturating_sub(Line::from(*label).width());
+            Line::from(format!(" {label}{}{value}", " ".repeat(pad)))
+        })
+        .collect();
     let title = format!(" vox {} ", VoxVersion::CURRENT);
     frame.render_widget(
-        Paragraph::new(format!(" {status}")).block(Block::bordered().title(title)),
+        Paragraph::new(status_lines).block(Block::bordered().title(title)),
         status_area,
     );
 
@@ -375,6 +437,13 @@ mod tests {
     }
 
     #[test]
+    fn r_and_i_ask_for_restart_and_install() {
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        assert_eq!(action_for(key('r')), Some(Action::Restart));
+        assert_eq!(action_for(key('i')), Some(Action::Install));
+    }
+
+    #[test]
     fn quit_returns_false() {
         let home = tempfile::tempdir().unwrap();
         let mut state = QuickSettings::load(home.path());
@@ -383,8 +452,12 @@ mod tests {
     }
     fn render(state: &QuickSettings) -> ratatui::buffer::Buffer {
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 14)).unwrap();
-        terminal.draw(|f| draw(f, state, "vox normal")).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 16)).unwrap();
+        let rows = vec![
+            ("데몬", "실행 중 · 소켓 응답".to_string()),
+            ("모델", "mlx-community/Qwen3".to_string()),
+        ];
+        terminal.draw(|f| draw(f, state, &rows)).unwrap();
         terminal.backend().buffer().clone()
     }
 
@@ -411,7 +484,14 @@ mod tests {
     fn renders_boxes_and_all_labels() {
         let home = tempfile::tempdir().unwrap();
         let text = all_text(&render(&QuickSettings::load(home.path())));
-        for needle in ["빠른 설정", "vox normal", "q 닫기"] {
+        for needle in [
+            "빠른 설정",
+            "실행 중 · 소켓 응답",
+            "mlx-community/Qwen3",
+            "r 재시작",
+            "i 설치",
+            "q 닫기",
+        ] {
             assert!(text.contains(needle), "{needle} 없음:\n{text}");
         }
         for item in Item::ALL {
@@ -423,16 +503,14 @@ mod tests {
     fn right_border_aligned_with_korean_labels() {
         let home = tempfile::tempdir().unwrap();
         let buffer = render(&QuickSettings::load(home.path()));
-        assert_eq!(buffer[(59, 3)].symbol(), "┐");
-        for y in 4..11 {
-            assert_eq!(
-                buffer[(59, y)].symbol(),
-                "│",
-                "row {y}: {}",
-                row_text(&buffer, y)
-            );
+        for (top, bottom) in [(0, 3), (4, 12)] {
+            assert_eq!(buffer[(59, top)].symbol(), "┐");
+            for y in top + 1..bottom {
+                let row = row_text(&buffer, y);
+                assert_eq!(buffer[(59, y)].symbol(), "│", "row {y}: {row}");
+            }
+            assert_eq!(buffer[(59, bottom)].symbol(), "┘");
         }
-        assert_eq!(buffer[(59, 11)].symbol(), "┘");
     }
 
     #[test]

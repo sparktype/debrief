@@ -503,15 +503,24 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             server.run_with_permission_relay(std::io::stdin(), std::io::stdout());
             0
         }
-        VoxCommand::Ui => {
-            let reachable =
-                UnixSocketClient::new(VoxPaths::for_home(home).socket_url).is_reachable();
-            ui::run(
-                home,
-                || live_diagnostics(home).status_line(reachable),
-                request_voice_preview,
-            )
-        }
+        VoxCommand::Ui => ui::run(
+            home,
+            || live_diagnostics(home).service_rows(),
+            request_voice_preview,
+            run_restart,
+            |home| {
+                run_command(
+                    VoxCommand::Install {
+                        codex: false,
+                        claude: false,
+                        grok: false,
+                        gemini: false,
+                        repair: false,
+                    },
+                    home,
+                )
+            },
+        ),
         VoxCommand::Daemon => unreachable!("handled in main() before run_command"),
     }
 }
