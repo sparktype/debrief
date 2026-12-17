@@ -351,13 +351,21 @@ impl<'a> Diagnostics<'a> {
             ),
             (
                 "도우미 목소리",
-                configuration
-                    .fixed_companion_voice()
-                    .unwrap_or_else(|| "세션마다 순환".into()),
+                format!(
+                    "{} · {}",
+                    configuration.korean_engine.label(),
+                    configuration
+                        .fixed_companion_voice()
+                        .unwrap_or_else(|| "세션마다 순환".into())
+                ),
             ),
             (
                 "영어 음성",
-                format!("Qwen · {}", configuration.english_voice),
+                format!(
+                    "{} · {}",
+                    configuration.english_engine.label(),
+                    configuration.english_voice
+                ),
             ),
             (
                 "영어 듣기",
@@ -417,6 +425,16 @@ impl<'a> Diagnostics<'a> {
         }
     }
 
+    /// 설정에서 고른 qwen 외 엔진(중복 없이).
+    fn selected_extra_engines(
+        configuration: &VoxConfiguration,
+    ) -> Vec<crate::tts_engine::TtsEngine> {
+        let mut engines = vec![configuration.korean_engine, configuration.english_engine];
+        engines.dedup();
+        engines.retain(|engine| *engine != crate::tts_engine::TtsEngine::Qwen);
+        engines
+    }
+
     /// `vox ui` 상태 박스 줄: 데몬, 모델(저장소·준비 여부), 첫 소리 지연.
     pub fn service_rows(&self) -> Vec<(&'static str, String)> {
         let snapshot = self.status();
@@ -427,18 +445,31 @@ impl<'a> Diagnostics<'a> {
         } else {
             "소켓 응답 없음"
         };
-        let model = if snapshot.runtime_healthy {
-            "준비됨"
+        let configuration = VoxConfiguration::load(&self.paths.config_url);
+        let engines = format!(
+            "한국어 {} · 영어 {}",
+            configuration.korean_engine.label(),
+            configuration.english_engine.label()
+        );
+        let pending: Vec<&str> = Self::selected_extra_engines(&configuration)
+            .into_iter()
+            .filter(|engine| !engine.model_ready(&self.paths.home))
+            .map(|engine| engine.label())
+            .collect();
+        let model = if !snapshot.runtime_healthy {
+            "준비 안 됨 — `vox init`을 실행해 주세요".to_string()
+        } else if !pending.is_empty() {
+            format!("{} 모델은 다음 재시작 때 받습니다", pending.join("·"))
         } else {
-            "준비 안 됨 — `vox init`을 실행해 주세요"
+            "준비됨".to_string()
         };
         vec![
             (
                 "데몬",
                 format!("{} · {socket}", Self::process_label(snapshot.process)),
             ),
-            ("모델", crate::runtime_init::MLX_MODEL_REPO.to_string()),
-            ("", model.to_string()),
+            ("모델", engines),
+            ("", model),
             (
                 "첫 소리",
                 crate::latency_log::LatencyLog::status_value(&self.paths.latency_url),
@@ -715,6 +746,19 @@ impl<'a> Diagnostics<'a> {
                 if runtime_missing { &init } else { &repair },
             ),
         ]
+        .into_iter()
+        .chain(
+            Self::selected_extra_engines(&VoxConfiguration::load(&self.paths.config_url))
+                .into_iter()
+                .map(|engine| {
+                    finding(
+                        &format!("runtime.model.{}", engine.as_str()),
+                        engine.model_ready(&self.paths.home),
+                        "`vox restart`로 모델을 받아 주세요.",
+                    )
+                }),
+        )
+        .collect()
     }
 
     /// 첫 번째로 일치하는 운영 문제가 복구 명령을 고른다.
@@ -1450,10 +1494,41 @@ mod tests {
         let labels: Vec<_> = rows.iter().map(|(label, _)| *label).collect();
         assert_eq!(labels, ["데몬", "모델", "", "첫 소리"]);
         assert_eq!(rows[0].1, "없음 · 소켓 없음");
-        assert_eq!(rows[1].1, crate::runtime_init::MLX_MODEL_REPO);
+        assert_eq!(rows[1].1, "한국어 Qwen3 · 영어 Qwen3");
         assert!(rows[2].1.contains("vox init"));
         crate::runtime_init::write_healthy_runtime_for_test(&home);
         assert_eq!(diagnostics.service_rows()[2].1, "준비됨");
+        save_engines(&home, crate::tts_engine::TtsEngine::Ming);
+        let rows = diagnostics.service_rows();
+        assert_eq!(rows[1].1, "한국어 Ming · 영어 Qwen3");
+        assert_eq!(rows[2].1, "Ming 모델은 다음 재시작 때 받습니다");
+        fs::remove_dir_all(&home).ok();
+    }
+
+    fn save_engines(home: &Path, korean: crate::tts_engine::TtsEngine) {
+        VoxConfiguration {
+            korean_engine: korean,
+            ..Default::default()
+        }
+        .save(&VoxPaths::for_home(home).config_url)
+        .unwrap();
+    }
+
+    #[test]
+    fn doctor_asks_for_restart_only_for_a_selected_engine_without_a_model() {
+        let home = temporary_home();
+        let doctor = || Diagnostics::with_checks(&home, |_| false, |_| false).doctor();
+        assert!(!doctor()
+            .iter()
+            .any(|f| f.code.starts_with("runtime.model.")));
+        save_engines(&home, crate::tts_engine::TtsEngine::Supertonic);
+        let findings = doctor();
+        let finding = findings
+            .iter()
+            .find(|f| f.code == "runtime.model.supertonic")
+            .unwrap();
+        assert!(!finding.ok);
+        assert!(finding.recovery.as_ref().unwrap().contains("vox restart"));
         fs::remove_dir_all(&home).ok();
     }
 
