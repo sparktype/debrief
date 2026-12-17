@@ -431,6 +431,64 @@ impl<'a> RuntimeInit<'a> {
     }
 }
 
+/// `vox restart` 전에 설정에서 쓰는 qwen 외 엔진 중 모델이 없는 것을 받는다. 엔진마다 결과를 돌려준다.
+/// 런타임(venv)이 없으면 아무것도 하지 않는다(`vox init`이 먼저다). 데몬은 내려받지 않는다.
+pub fn download_selected_models(
+    home: &Path,
+    configuration: &crate::VoxConfiguration,
+    commands: &dyn RuntimeCommands,
+    progress: &dyn Fn(&str),
+) -> Vec<(crate::tts_engine::TtsEngine, Result<(), RuntimeInitError>)> {
+    use crate::tts_engine::TtsEngine;
+    let paths = RuntimePaths::for_home(home);
+    if !paths.python.exists() {
+        return Vec::new();
+    }
+    let mut wanted = vec![configuration.korean_engine, configuration.english_engine];
+    wanted.dedup();
+    wanted
+        .into_iter()
+        .filter(|engine| *engine != TtsEngine::Qwen && !engine.model_ready(home))
+        .map(|engine| {
+            let result = (|| {
+                let directory = engine.model_directory(home);
+                let needed = engine.model_bytes();
+                if let Some(free) = commands.free_bytes(&nearest_existing(&directory)) {
+                    if free < needed {
+                        return Err(RuntimeInitError::DiskSpace { free, needed });
+                    }
+                }
+                let failed = RuntimeInitError::ModelDownloadFailed;
+                fs::create_dir_all(&directory).map_err(|e| failed(e.to_string()))?;
+                progress(&format!(
+                    "{} 모델을 내려받고 있습니다. 몇 분 걸릴 수 있습니다.",
+                    engine.label()
+                ));
+                let model = engine.model();
+                let text = |path: &Path| path.to_string_lossy().to_string();
+                commands
+                    .run(
+                        &paths.python,
+                        &[
+                            "-I".into(),
+                            text(&paths.worker),
+                            "download".into(),
+                            model.repo.into(),
+                            text(&directory),
+                            "--revision".into(),
+                            model.revision.into(),
+                        ],
+                    )
+                    .map_err(failed)?;
+                engine
+                    .mark_model_ready(home)
+                    .map_err(|e| failed(e.to_string()))
+            })();
+            (engine, result)
+        })
+        .collect()
+}
+
 /// 데몬이 소켓 없이 파킹할 때 남길 (component, code, message).
 /// 런타임이 미준비면 `vox init`을, 정상인데도 시작하지 못했으면 재시작 안내를 준다.
 pub fn parking_error(runtime_healthy: bool) -> (&'static str, &'static str, String) {
@@ -647,6 +705,7 @@ impl RuntimeCommands for LiveRuntimeCommands {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tts_engine::TtsEngine;
     use std::cell::RefCell;
 
     const GIB: u64 = 1024 * 1024 * 1024;
@@ -762,6 +821,68 @@ mod tests {
         let mut manifest = RuntimeManifest::load(&paths.manifest).unwrap();
         edit(&mut manifest);
         fs::write(&paths.manifest, serde_json::to_string(&manifest).unwrap()).unwrap();
+    }
+
+    fn engines(korean: TtsEngine, english: TtsEngine) -> crate::VoxConfiguration {
+        crate::VoxConfiguration {
+            korean_engine: korean,
+            english_engine: english,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn restart_downloads_only_selected_engines_without_a_ready_model() {
+        let (dir, _) = prepared_home();
+        TtsEngine::Ming.mark_model_ready(dir.path()).unwrap();
+        let fake = Fake::ok();
+        let results = download_selected_models(
+            dir.path(),
+            &engines(TtsEngine::Supertonic, TtsEngine::Ming),
+            &fake,
+            &|_| {},
+        );
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].0, TtsEngine::Supertonic);
+        assert!(results[0].1.is_ok());
+        let args = fake.args_of("py download");
+        assert!(args.contains(&"Supertone/supertonic-3".to_string()));
+        assert!(args.contains(&TtsEngine::Supertonic.model().revision.to_string()));
+        assert!(TtsEngine::Supertonic.model_ready(dir.path()));
+    }
+
+    #[test]
+    fn restart_downloads_nothing_for_qwen_or_without_a_runtime() {
+        let (dir, _) = prepared_home();
+        let fake = Fake::ok();
+        let qwen = engines(TtsEngine::Qwen, TtsEngine::Qwen);
+        assert!(download_selected_models(dir.path(), &qwen, &fake, &|_| {}).is_empty());
+        let bare = home();
+        let ming = engines(TtsEngine::Ming, TtsEngine::Qwen);
+        assert!(download_selected_models(bare.path(), &ming, &fake, &|_| {}).is_empty());
+        assert!(fake.labels().is_empty());
+    }
+
+    #[test]
+    fn failed_or_cramped_download_leaves_the_engine_unready() {
+        let (dir, _) = prepared_home();
+        let mut fake = Fake::ok();
+        fake.fail_on = Some("py download");
+        let ming = engines(TtsEngine::Ming, TtsEngine::Qwen);
+        let results = download_selected_models(dir.path(), &ming, &fake, &|_| {});
+        assert!(matches!(
+            results[0].1,
+            Err(RuntimeInitError::ModelDownloadFailed(_))
+        ));
+        assert!(!TtsEngine::Ming.model_ready(dir.path()));
+        let mut cramped = Fake::ok();
+        cramped.free = Some(1);
+        let results = download_selected_models(dir.path(), &ming, &cramped, &|_| {});
+        assert!(matches!(
+            results[0].1,
+            Err(RuntimeInitError::DiskSpace { .. })
+        ));
+        assert!(cramped.labels().is_empty());
     }
 
     #[test]

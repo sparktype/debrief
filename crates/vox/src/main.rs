@@ -501,6 +501,7 @@ fn wait_for_daemon(home: &std::path::Path) {
 }
 
 fn run_restart(home: &std::path::Path) -> i32 {
+    download_selected_models(home);
     let launchctl = ProcessLaunchctlRunner::new();
     let runtime = make_runtime(home, current_executable_url(), &launchctl);
     match runtime.restart() {
@@ -521,6 +522,32 @@ fn run_restart(home: &std::path::Path) -> i32 {
             );
             eprintln!("{}", CliMessages::start_failed("daemon/start_failed"));
             1
+        }
+    }
+}
+
+/// 설정에서 고른 엔진 모델 중 없는 것을 재시작 전에 받는다. 실패해도 재시작은 하고 그 엔진은 qwen으로 읽힌다.
+fn download_selected_models(home: &std::path::Path) {
+    let configuration = vox_core::VoxConfiguration::load(&VoxPaths::for_home(home).config_url);
+    let progress = |step: &str| println!("{step}");
+    let results = vox_core::runtime_init::download_selected_models(
+        home,
+        &configuration,
+        &vox_core::LiveRuntimeCommands,
+        &progress,
+    );
+    for (engine, result) in results {
+        match result {
+            Ok(()) => println!("{} 모델을 준비했습니다.", engine.label()),
+            Err(error) => {
+                let (component, code) = error.record_parts();
+                let _ = live_diagnostics(home).record_error(component, code, &error.detail());
+                eprintln!(
+                    "{} 모델을 준비하지 못해 Qwen3로 읽습니다. {}",
+                    engine.label(),
+                    error.message()
+                );
+            }
         }
     }
 }
