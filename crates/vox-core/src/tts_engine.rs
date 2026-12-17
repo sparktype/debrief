@@ -156,6 +156,15 @@ impl TtsEngine {
         }
     }
 
+    /// 워커에 넘길 qwen 외 엔진과 모델 폴더. 모델이 준비된 것만(데몬은 내려받지 않는다).
+    pub fn ready_extra_engines(home: &Path) -> Vec<(TtsEngine, PathBuf)> {
+        Self::ALL
+            .into_iter()
+            .filter(|engine| *engine != TtsEngine::Qwen && engine.model_ready(home))
+            .map(|engine| (engine, engine.model_directory(home)))
+            .collect()
+    }
+
     /// 어느 엔진이든 제 목소리 목록에 있는 이름인지.
     pub fn is_engine_voice(name: &str) -> bool {
         Self::ALL
@@ -234,6 +243,21 @@ mod tests {
         )
         .unwrap();
         assert!(!TtsEngine::Ming.model_ready(home.path()));
+    }
+
+    #[test]
+    fn only_ready_non_qwen_engines_are_handed_to_the_worker() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(TtsEngine::ready_extra_engines(home.path()).is_empty());
+        TtsEngine::Qwen.mark_model_ready(home.path()).unwrap();
+        TtsEngine::Supertonic.mark_model_ready(home.path()).unwrap();
+        assert_eq!(
+            TtsEngine::ready_extra_engines(home.path()),
+            vec![(
+                TtsEngine::Supertonic,
+                TtsEngine::Supertonic.model_directory(home.path())
+            )]
+        );
     }
 
     #[test]
