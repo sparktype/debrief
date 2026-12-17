@@ -3,6 +3,25 @@
 이 프로젝트의 주요 변경 사항을 버전별로 기록합니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [0.13.0] - 2026-12-18
+
+**업그레이드 뒤 `vox init`을 꼭 실행하세요.** 음성 런타임에 Supertonic(`supertonic`, `onnxruntime`) 패키지가 추가되어, `brew upgrade sparktype/tap/vox` 다음 `vox init`을 실행하기 전까지 데몬은 말하지 않고 훅이 “먼저 `vox init`을 실행해 주세요.”를 안내합니다. 그다음 `vox install`로 훅과 스킬 안내를 갱신하세요. 이미 저장된 설정 값은 바뀌지 않습니다.
+
+### 변경
+- 설정은 모두 `vox ui`에서 바꿉니다. 탭 네 개 — 기본(음소거·모드·도우미 음성·방해금지·마이크 연동), 브리핑(방식·시작·압축 후·진행 알림 간격), 영어(영어 듣기·속도·수준·용어 설명·반복·영한·문장 사이 쉼), 음성(한국어·영어 모델과 목소리). `Tab`/`Shift+Tab`·`1`–`4`로 탭을 넘깁니다.
+- 훅 지침과 스킬의 사용자 제어 안내가 `vox ui`로 바뀌었습니다.
+
+### 추가
+- 언어별 TTS 모델 선택: 한국어와 영어(영어 듣기 모드의 영어 원문)를 각각 Qwen3(기본), Ming-3.0-tts 0.5B(또렷한 발음, `US_Emma` 등 영어 목소리 5개), Supertonic 3(`F1`–`F5`·`M1`–`M5`) 중에서 고릅니다. 설정 키는 `koreanEngine`·`englishEngine`입니다.
+- `vox restart`(·`vox ui`의 `r`)가 고른 모델 중 없는 것을 재시작 전에 진행 상황을 보이며 받습니다(Ming 약 1.5GB, Supertonic 약 0.4GB). 모델이 없거나 합성에 실패한 문장은 Qwen3로 읽습니다.
+- `vox ui` 상태 박스에 데몬·모델·첫 소리 지연을 보이고, `r` 재시작·`i` 설치를 y/N 확인 뒤 실행합니다. `vox status`·`vox doctor`가 고른 모델과 준비 여부(`runtime.model.<engine>`)를 보입니다.
+
+### 제거
+- CLI 설정 명령 `vox mute`·`mode`·`companion`·`dnd`·`mic`·`voice`·`briefing`·`english`를 없앴습니다. 입력하면 “이 설정은 vox ui에서 바꿔 주세요.”를 내고 종료 코드 64입니다. 이 명령을 쓰던 스크립트·단축키는 바꿔 주세요. `vox session off|on`은 그대로입니다.
+
+### 알려진 제한
+- Ming은 감정·어조 지시와 빠르기를 쓰지 않습니다. Ming·Supertonic은 처음 쓸 때 모델을 올려 첫 문장이 몇 초 늦습니다.
+
 ## [0.12.0] - 2026-12-17
 
 기존 사용자는 `brew upgrade sparktype/tap/vox` 후 `vox install`과 `vox restart`를 실행하세요. 데몬이 새 워커를 스스로 씁니다. 남은 Nano 모델 폴더는 `vox doctor` 안내를 보고 직접 지우세요.
