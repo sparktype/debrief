@@ -32,4 +32,4 @@ Modes: focus = one sentence, quiet = one short sentence or silence, night = only
 
 Subagents **do not brief** the user, but speak once when their work is done: `priority=subagent`, `lane=work`, one fact.
 
-Controls: `vox mute`, `vox mode`, `vox companion`, `vox skip [--all]`, `vox replay [n]`, `vox doctor`. Binary: `vox`.
+Controls: `vox ui` (settings), `vox skip [--all]`, `vox replay [n]`, `vox doctor`. Binary: `vox`.

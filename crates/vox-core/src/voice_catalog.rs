@@ -341,7 +341,7 @@ emotion: concerned when blocked or failing, relieved when a blocker clears, warm
 excited on big wins, calm when reassuring, urgent when immediate attention is needed, curious when exploring, \
 focused mid-task, tired rarely, else neutral. Optional tone: short natural-language delivery hint (e.g. '따뜻하고 경쾌하게'). \
 lane=work (voice {} ({})) for pure facts. \
-No file lists, checklists, or HTML/JSON speech in the body. User controls: vox mute, vox mode, vox companion.",
+No file lists, checklists, or HTML/JSON speech in the body. User controls: vox ui.",
                 event.session_id,
                 priority.as_str(),
                 companion.voice,
@@ -682,7 +682,10 @@ mod tests {
         assert!(text.contains("next action"));
         assert!(text.contains("agent writes"));
         assert!(text.contains("Silence only"));
-        assert!(text.contains("vox mute"));
+        assert!(text.contains("vox ui"));
+        for gone in ["vox mute", "vox mode", "vox companion"] {
+            assert!(!text.contains(gone), "{gone}");
+        }
         assert!(text.contains("ownership"));
         assert!(!text.to_lowercase().contains("menu bar"));
         assert!(!text.contains("menubar"));

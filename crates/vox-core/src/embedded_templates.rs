@@ -209,7 +209,7 @@ At the end of each user-visible turn, call speak **once**. Two short sentences i
 | intent | no | `decision`: the user must decide or approve before work continues. Plays through quiet/night/companion-off with a chime; mute still silences it. Main only |\n\n\
 Modes: focus = one sentence, quiet = one short sentence or silence, night = only `intent=decision`, muted = do not call speak. Claude/Codex hooks append the current mode; Grok gets it from the speak reply (`mode`, `muted`, `reason`) — follow it next turn.\n\n\
 Subagents **do not brief** the user, but speak once when their work is done: `priority=subagent`, `lane=work`, one fact.\n\n\
-Controls: `vox mute`, `vox mode`, `vox companion`, `vox skip [--all]`, `vox replay [n]`, `vox doctor`. Binary: `{executable}`.",
+Controls: `vox ui` (settings), `vox skip [--all]`, `vox replay [n]`, `vox doctor`. Binary: `{executable}`.",
             title = title,
             tool_intro = tool_intro,
             executable = executable.to_string_lossy(),
@@ -425,7 +425,10 @@ mod tests {
             )
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(combined.contains("vox mute"));
+        assert!(combined.contains("vox ui"));
+        for gone in ["vox mute", "vox mode", "vox companion"] {
+            assert!(!combined.contains(gone), "{gone}");
+        }
         assert!(combined.contains("vox doctor"));
         assert!(!combined.to_lowercase().contains("menu bar"));
         assert!(!combined.contains("menubar"));
