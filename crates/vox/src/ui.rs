@@ -3,8 +3,15 @@
 use std::path::{Path, PathBuf};
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::{Constraint, Layout};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Paragraph};
+use ratatui::Frame;
 use vox_core::configuration::BriefingSetting;
-use vox_core::{ConfigurationCommands, VoxCommand, VoxConfiguration, VoxMode, VoxPaths};
+use vox_core::{
+    ConfigurationCommands, VoxCommand, VoxConfiguration, VoxMode, VoxPaths, VoxVersion,
+};
 
 const MODES: [VoxMode; 5] = [
     VoxMode::Normal,
@@ -171,6 +178,60 @@ fn step(at: usize, len: usize, forward: bool) -> usize {
     }
 }
 
+const HELP: &str = "↑↓ 이동 · ←→/Enter 변경 · p 목소리 미리 듣기 · q 닫기";
+const LABEL_WIDTH: usize = 16;
+
+pub fn draw(frame: &mut Frame, state: &QuickSettings, status: &str) {
+    let [status_area, settings_area, help_area] = Layout::vertical([
+        Constraint::Length(3),
+        Constraint::Length(Item::ALL.len() as u16 + 2),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
+
+    let title = format!(" vox {} ", VoxVersion::CURRENT);
+    frame.render_widget(
+        Paragraph::new(format!(" {status}")).block(Block::bordered().title(title)),
+        status_area,
+    );
+
+    let rows: Vec<Line> = Item::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let selected = index == state.selected;
+            let label = item.label();
+            // 한글은 두 칸이라 글자 수가 아니라 표시 폭으로 맞춘다.
+            let pad = LABEL_WIDTH.saturating_sub(Line::from(label).width());
+            let value = state.value_text(*item);
+            let value = if matches!(item, Item::Mode | Item::Voice) {
+                format!("‹ {value} ›")
+            } else {
+                value
+            };
+            let line = Line::from(format!(
+                "{} {label}{}{value}",
+                if selected { "▸" } else { " " },
+                " ".repeat(pad)
+            ));
+            if selected {
+                line.style(Style::new().add_modifier(Modifier::REVERSED))
+            } else {
+                line
+            }
+        })
+        .collect();
+    frame.render_widget(
+        Paragraph::new(rows).block(Block::bordered().title(" 빠른 설정 ")),
+        settings_area,
+    );
+
+    frame.render_widget(
+        Paragraph::new(format!(" {}", state.message.as_deref().unwrap_or(HELP))),
+        help_area,
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,5 +309,63 @@ mod tests {
         let mut state = QuickSettings::load(home.path());
         assert!(!state.apply(Action::Quit));
         assert!(state.apply(Action::Down));
+    }
+    fn render(state: &QuickSettings) -> ratatui::buffer::Buffer {
+        let mut terminal =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 14)).unwrap();
+        terminal.draw(|f| draw(f, state, "vox normal")).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    /// 두 칸 글자 뒤의 자리 채움 셀은 건너뛰어 화면에 보이는 문자열을 만든다.
+    fn row_text(buffer: &ratatui::buffer::Buffer, y: u16) -> String {
+        let mut text = String::new();
+        let mut x = 0;
+        while x < buffer.area.width {
+            let symbol = buffer[(x, y)].symbol();
+            text.push_str(symbol);
+            x += Line::from(symbol).width().max(1) as u16;
+        }
+        text
+    }
+
+    fn all_text(buffer: &ratatui::buffer::Buffer) -> String {
+        (0..buffer.area.height)
+            .map(|y| row_text(buffer, y))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn renders_boxes_and_all_labels() {
+        let home = tempfile::tempdir().unwrap();
+        let text = all_text(&render(&QuickSettings::load(home.path())));
+        for needle in ["빠른 설정", "vox normal", "q 닫기"] {
+            assert!(text.contains(needle), "{needle} 없음:\n{text}");
+        }
+        for item in Item::ALL {
+            assert!(text.contains(item.label()), "{} 없음", item.label());
+        }
+    }
+
+    #[test]
+    fn right_border_aligned_with_korean_labels() {
+        let home = tempfile::tempdir().unwrap();
+        let buffer = render(&QuickSettings::load(home.path()));
+        assert_eq!(buffer[(59, 3)].symbol(), "┐");
+        for y in 4..11 {
+            assert_eq!(buffer[(59, y)].symbol(), "│", "row {y}: {}", row_text(&buffer, y));
+        }
+        assert_eq!(buffer[(59, 11)].symbol(), "┘");
+    }
+
+    #[test]
+    fn message_replaces_help_line() {
+        let home = tempfile::tempdir().unwrap();
+        let mut state = QuickSettings::load(home.path());
+        state.message = Some("저장 실패".into());
+        let text = all_text(&render(&state));
+        assert!(text.contains("저장 실패"));
+        assert!(!text.contains("q 닫기"));
     }
 }
