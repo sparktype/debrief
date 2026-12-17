@@ -114,3 +114,9 @@
 - rotate는 기존 세션 순환 순서(`SessionVoiceRotation::ORDER`)의 위치로 여성 4명(vivian·serena·sohee·ono_anna) 중 하나를 고른다. 새 상태 파일 없이 세션 고정이 유지된다.
 - 활기(Excited) 기본값은 중립·어조 없음·도우미 레인·normal/verbose·결정 아님일 때만. 에이전트가 고른 감정이 이긴다.
 - 미리 듣기는 영어 켜짐 + qwen일 때만 허용(데몬이 영어 화자를 쓰는 조건과 같음). 설정은 바꾸지 않는다.
+
+## 2026-12-17 v0.11.0 기본값 결정
+- 사용자 설정을 기본값으로 올리되 `english`는 계속 기본 꺼짐(사용자 선택). 켜면 새 설치 사용자 전원의 브리핑이 영어가 되기 때문이다.
+- 바꾼 것: `briefingStyle` explain, `englishModel` qwen, `englishTerms` 켜짐, `shadowingMs` 1800. 쉐도잉·용어는 영어가 켜졌을 때만 쓰여 한국어 사용자에게 영향이 없다.
+- 버린 안: 5개 모두(영어 기본 켜짐), 영어 관련 3개만(explain 제외).
+- 주의: Nano 경로 테스트는 이제 `english_model: "nano"`를 명시해야 한다. 기본 explain으로 UserPromptSubmit 문맥이 392자가 되어 길이 테스트 상한을 400자(기존 예산)로 맞췄다.
