@@ -50,6 +50,19 @@ pub trait TtsBackend: Send + Sync {
         sink(self.synthesize_with_style(text, voice, speed, instruct)?);
         Ok(())
     }
+
+    /// 고른 엔진으로 합성한다. 엔진을 모르는 백엔드는 엔진을 무시하고 기본 합성으로 위임한다.
+    fn synthesize_sentences_on(
+        &self,
+        _engine: crate::tts_engine::TtsEngine,
+        text: &str,
+        voice: &str,
+        speed: f64,
+        instruct: Option<&str>,
+        sink: &mut dyn FnMut(PcmBuffer) -> bool,
+    ) -> Result<(), TtsBackendError> {
+        self.synthesize_sentences_with_style(text, voice, speed, instruct, sink)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

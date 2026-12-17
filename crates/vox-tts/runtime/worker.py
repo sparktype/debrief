@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# MLX 기반 Qwen3-TTS 추론 워커 (줄 단위 JSON 프로토콜 v1).
+# 로컬 TTS 추론 워커: Qwen3·Ming(mlx-audio), Supertonic(ONNX) (줄 단위 JSON 프로토콜 v2).
 import base64
 import collections
 import json
@@ -11,7 +11,10 @@ import sys
 import threading
 
 SAMPLE_RATE = 24000
-PROTOCOL = 1
+OTHER_RATE = 44100  # Ming·Supertonic 출력
+PROTOCOL = 2
+# Rust detect_language 값 → Ming·Supertonic 언어 코드.
+LANG_CODES = {"korean": "ko", "english": "en", "japanese": "ja", "chinese": "zh"}
 
 # stdout은 프로토콜 전용으로 복제해 두고, 라이브러리 출력(파이썬·C 모두)은 stderr로 돌린다.
 _OUT = os.fdopen(os.dup(1), "w", buffering=1, encoding="utf-8")
@@ -34,13 +37,63 @@ def encode(samples):
 
 
 def fake_chunks(req):
-    """결정적 사인파. 청크당 0.5초, 총 길이는 글자 수 * 0.1초(최소 한 청크)."""
+    """결정적 사인파. 청크당 0.5초, 총 길이는 글자 수 * 0.1초(최소 한 청크). (pcm, 샘플레이트)를 낸다."""
     # numpy 없이 표준 라이브러리만 쓴다(테스트가 시스템 파이썬으로도 돌 수 있게).
-    total = max(SAMPLE_RATE // 2, int(len(req.get("text", "")) * 0.1 * SAMPLE_RATE))
-    step = SAMPLE_RATE // 2
+    rate = SAMPLE_RATE if (req.get("engine") or "qwen") == "qwen" else OTHER_RATE
+    total = max(rate // 2, int(len(req.get("text", "")) * 0.1 * rate))
+    step = rate // 2
     for start in range(0, total, step):
-        yield [0.2 * math.sin(2 * math.pi * 440.0 * i / SAMPLE_RATE)
-               for i in range(start, min(start + step, total))]
+        yield [0.2 * math.sin(2 * math.pi * 440.0 * i / rate)
+               for i in range(start, min(start + step, total))], rate
+
+
+def make_ming(model_dir):
+    from mlx_audio.tts.utils import load_model
+    import numpy as np
+
+    model = load_model(model_dir)
+
+    def chunks(req):
+        # Ming은 목소리와 instruct를 함께 받지 않아 내장 목소리만 넘긴다. speed는 Ming이 무시한다.
+        for r in model.generate(
+            req["text"],
+            voice=req.get("voice") or "US_Emma",
+            lang_code=LANG_CODES.get(req.get("lang"), "en"),
+            stream=True,
+        ):
+            yield np.array(r.audio, dtype="<f4").tobytes(), model.sample_rate
+
+    return chunks
+
+
+def make_supertonic(model_dir):
+    from supertonic import TTS
+    import numpy as np
+
+    tts = TTS(model="supertonic-3", model_dir=model_dir, auto_download=False)
+    styles = {}
+
+    def chunks(req):
+        voice = req.get("voice") or "F1"
+        if voice not in styles:
+            styles[voice] = tts.get_voice_style(voice)
+        wav, _ = tts.synthesize(
+            req["text"],
+            voice_style=styles[voice],
+            speed=req.get("speed") or 1.0,
+            lang=LANG_CODES.get(req.get("lang"), "ko"),
+        )
+        # Supertonic은 문장 전체를 한 번에 돌려준다.
+        yield np.asarray(wav, dtype="<f4").reshape(-1).tobytes(), tts.sample_rate
+
+    return chunks
+
+
+LOADERS = {"ming": make_ming, "supertonic": make_supertonic}
+
+
+class ModelMissing(Exception):
+    pass
 
 
 def make_real_chunks(model_dir):
@@ -59,7 +112,7 @@ def make_real_chunks(model_dir):
             stream=True,
             streaming_interval=2.0,
         ):
-            yield np.array(r.audio, dtype="<f4").tobytes()
+            yield np.array(r.audio, dtype="<f4").tobytes(), model.sample_rate
 
     return chunks, model.sample_rate
 
@@ -126,6 +179,19 @@ def serve(model_dir):
 
     emit({"event": "ready", "protocol": PROTOCOL, "sample_rate": rate, "model": model})
 
+    loaded = {}  # qwen 외 엔진: 처음 쓸 때 올리고 계속 들고 있는다.
+
+    def chunks_for(req):
+        engine = req.get("engine") or "qwen"
+        if engine == "qwen" or chunks is fake_chunks:
+            return chunks
+        if engine not in loaded:
+            model_dir = req.get("model_dir")
+            if engine not in LOADERS or not model_dir or not os.path.isdir(model_dir):
+                raise ModelMissing(engine)
+            loaded[engine] = LOADERS[engine](model_dir)
+        return loaded[engine]
+
     while True:
         req = requests.get()
         rid = req.get("id")
@@ -133,13 +199,14 @@ def serve(model_dir):
         try:
             with lock:
                 was_cancelled = rid in cancelled
-            generated = () if was_cancelled else chunks(req)
-            for seq, pcm in enumerate(generated):
+            generated = () if was_cancelled else chunks_for(req)(req)
+            for seq, (pcm, pcm_rate) in enumerate(generated):
                 with lock:
                     if rid in cancelled:
                         was_cancelled = True
                         break
-                emit({"event": "chunk", "id": rid, "seq": seq, "pcm": encode(pcm)})
+                emit({"event": "chunk", "id": rid, "seq": seq, "pcm": encode(pcm),
+                      "sample_rate": pcm_rate})
                 if chunks is fake_chunks:
                     import time
 
@@ -154,8 +221,10 @@ def serve(model_dir):
             with lock:
                 cancelled.pop(rid, None)
                 finished.append(rid)
-            emit({"event": "error", "id": rid, "code": "synthesis_failed",
-                  "message": "음성을 합성하지 못했습니다."})
+            missing = isinstance(e, ModelMissing)
+            emit({"event": "error", "id": rid,
+                  "code": "model_missing" if missing else "synthesis_failed",
+                  "message": "모델이 준비되지 않았습니다." if missing else "음성을 합성하지 못했습니다."})
 
 
 def download(repo, dest, revision, force=False):
