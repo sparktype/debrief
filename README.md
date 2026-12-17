@@ -26,7 +26,7 @@ Apple Silicon Mac에서 Codex, Claude Code, Grok이 고른 문장을 로컬에�
 - `uv`(Homebrew 설치는 자동, 첫 `vox init`에 패키지·모델 다운로드와 약 5GB 여유 공간)
 - 소스 설치에는 Rust 툴체인(`rustup`)
 
-이 체크아웃의 버전은 `0.11.0`입니다.
+이 체크아웃의 버전은 `0.12.0`입니다.
 
 ## 설치
 
@@ -147,7 +147,7 @@ vox uninstall [--codex] [--claude] [--grok] [--gemini]
 `vox status`는 데몬이 내려가 있어도 종료 코드 0입니다.
 
 ```text
-vox 0.11.0
+vox 0.12.0
 
 서비스
   프로세스      실행 중
