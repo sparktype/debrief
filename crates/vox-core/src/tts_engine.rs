@@ -156,6 +156,13 @@ impl TtsEngine {
         }
     }
 
+    /// 어느 엔진이든 제 목소리 목록에 있는 이름인지.
+    pub fn is_engine_voice(name: &str) -> bool {
+        Self::ALL
+            .iter()
+            .any(|engine| engine.voices().contains(&name))
+    }
+
     /// 이 엔진이 받는 목소리 이름으로 바꾼다. 다른 엔진의 이름은 가까운 목소리로, 모르는 이름은 기본 목소리로.
     pub fn resolve_voice(self, requested: &str) -> &'static str {
         if let Some(own) = self.voices().iter().find(|v| **v == requested) {

@@ -484,7 +484,14 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                             );
                             // 재합성하지 않고 문장 하나의 PCM만 보관한다. 스트리밍 조각은 함께 반복한다.
                             let mut sentence = Vec::new();
-                            backend.synthesize_sentences_with_style(
+                            // 영어 엔진은 영어 듣기 모드의 영어 원문에만 쓴다. 나머지는 한국어 엔진.
+                            let engine = if english {
+                                current.english_engine
+                            } else {
+                                current.korean_engine
+                            };
+                            backend.synthesize_sentences_on(
+                                engine,
                                 text,
                                 voice,
                                 speed,
@@ -574,6 +581,7 @@ mod tests {
         speeds: Mutex<Vec<f64>>,
         instructs: Mutex<Vec<Option<String>>>,
         voices: Mutex<Vec<String>>,
+        engines: Mutex<Vec<crate::tts_engine::TtsEngine>>,
     }
     impl RecordingBackend {
         fn new(failing_text: Option<&str>) -> Self {
@@ -583,7 +591,11 @@ mod tests {
                 speeds: Mutex::new(Vec::new()),
                 instructs: Mutex::new(Vec::new()),
                 voices: Mutex::new(Vec::new()),
+                engines: Mutex::new(Vec::new()),
             }
+        }
+        fn engines(&self) -> Vec<crate::tts_engine::TtsEngine> {
+            self.engines.lock().unwrap().clone()
         }
         fn speeds(&self) -> Vec<f64> {
             self.speeds.lock().unwrap().clone()
@@ -633,6 +645,18 @@ mod tests {
                 .push(instruct.map(str::to_string));
             self.voices.lock().unwrap().push(voice.into());
             self.synthesize(text, voice, speed)
+        }
+        fn synthesize_sentences_on(
+            &self,
+            engine: crate::tts_engine::TtsEngine,
+            text: &str,
+            voice: &str,
+            speed: f64,
+            instruct: Option<&str>,
+            sink: &mut dyn FnMut(crate::tts_backend::PcmBuffer) -> bool,
+        ) -> Result<(), crate::tts_backend::TtsBackendError> {
+            self.engines.lock().unwrap().push(engine);
+            self.synthesize_sentences_with_style(text, voice, speed, instruct, sink)
         }
     }
 
@@ -1173,6 +1197,53 @@ mod tests {
         assert!(prompts[0].as_ref().unwrap().contains("energetic"));
         assert!(prompts[2].as_ref().unwrap().contains("concern"));
         assert_eq!(daemon.audio.buffers.lock().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn english_engine_reads_only_the_english_original_in_english_mode() {
+        use crate::tts_engine::TtsEngine;
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            RecordingBackend::new(None),
+            RecordingAudio::new(None),
+            || VoxConfiguration {
+                english: true,
+                english_bilingual: true,
+                korean_engine: TtsEngine::Supertonic,
+                english_engine: TtsEngine::Ming,
+                ..Default::default()
+            },
+            None,
+        );
+        daemon.submit(request(SpeechPriority::Main, "Ready.\n준비됐어요.", 0.5));
+        daemon.backend.wait_until_count(2);
+        daemon.shutdown();
+        assert_eq!(
+            daemon.backend.engines(),
+            [TtsEngine::Ming, TtsEngine::Supertonic]
+        );
+    }
+
+    #[test]
+    fn without_english_mode_everything_uses_the_korean_engine() {
+        use crate::tts_engine::TtsEngine;
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            RecordingBackend::new(None),
+            RecordingAudio::new(None),
+            || VoxConfiguration {
+                korean_engine: TtsEngine::Supertonic,
+                english_engine: TtsEngine::Ming,
+                ..Default::default()
+            },
+            None,
+        );
+        daemon.submit(request(SpeechPriority::Main, "Build passed.", 0.5));
+        daemon.backend.wait_until_count(1);
+        daemon.shutdown();
+        assert_eq!(daemon.backend.engines(), [TtsEngine::Supertonic]);
     }
 
     #[test]

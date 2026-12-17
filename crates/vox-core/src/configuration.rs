@@ -266,6 +266,7 @@ impl VoxConfiguration {
         }
         self.companion_voice.clone().filter(|voice| {
             crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(voice.as_str())
+                || crate::tts_engine::TtsEngine::is_engine_voice(voice)
         })
     }
 
@@ -658,6 +659,10 @@ mod tests {
         assert_eq!(parse("{}"), None);
         assert_eq!(parse(r#"{"companionVoice":"F3"}"#), Some("F3".to_string()));
         assert_eq!(parse(r#"{"companionVoice":"X9"}"#), None);
+        assert_eq!(
+            parse(r#"{"companionVoice":"US_James"}"#),
+            Some("US_James".to_string())
+        );
         assert_eq!(parse(r#"{"companionVoice":""}"#), None);
     }
 

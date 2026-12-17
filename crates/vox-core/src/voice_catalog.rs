@@ -218,7 +218,9 @@ impl VoiceCatalog {
                 .unwrap_or(0);
             let voices = ["vivian", "serena", "sohee", "ono_anna"];
             voices[index % voices.len()]
-        } else if crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(configured) {
+        } else if crate::voice_catalog::VoiceCatalog::allowed_voice_ids().contains(configured)
+            || crate::tts_engine::TtsEngine::is_engine_voice(configured)
+        {
             configured
         } else {
             "vivian"
@@ -399,6 +401,22 @@ No file lists, checklists, or HTML/JSON speech in the body. User controls: vox u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn english_voice_keeps_any_engine_voice() {
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("UK_George", "ryan"),
+            "UK_George"
+        );
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("serena", "ryan"),
+            "serena"
+        );
+        assert_eq!(
+            VoiceCatalog::english_companion_voice("nope", "ryan"),
+            "vivian"
+        );
+    }
 
     #[test]
     fn preserves_voice_routing() {
