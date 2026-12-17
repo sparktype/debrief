@@ -11,3 +11,7 @@ path = "src/main.rs"
 libc.workspace = true
 vox-core = { path = "../vox-core" }
 vox-tts = { path = "../vox-tts" }
+ratatui = "0.30"
+
+[dev-dependencies]
+tempfile = "3"

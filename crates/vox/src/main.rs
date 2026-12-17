@@ -11,6 +11,8 @@ use vox_core::{
     ResidentServiceError, RuntimeInstaller, RuntimeInstallerError, ServiceStartResult,
     UnixSocketClient, UnixSocketError, VoxCommand, VoxPaths,
 };
+mod ui;
+
 use vox_tts::{AudioPlayer, MlxBackend, MlxWorkerCommand};
 
 fn main() {
