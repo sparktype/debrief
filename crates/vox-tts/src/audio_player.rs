@@ -297,18 +297,71 @@ impl<S> ActivePlayback<S> {
     }
 }
 
+/// 열린 출력 스트림과, 콜백이 읽는 현재 재생 상태 칸. 칸만 바꾸면 스트림을 다시 열지 않고 이어 튼다.
+struct OpenStream<S> {
+    /// 놓으면 재생이 멈추므로 드롭될 때까지 들고만 있는다.
+    _stream: S,
+    slot: Arc<Mutex<Arc<PlaybackState>>>,
+}
+
+/// 정상 재생이 끝난 뒤 잠시 열어 둔 스트림. 스트리밍 청크마다 스트림을 여닫으면 약 150ms씩 소리가 빈다.
+struct Parked<S> {
+    token: u64,
+    rate: f64,
+    channels: usize,
+    open: OpenStream<S>,
+}
+
+/// 같은 출력 형식이면 열어 둔 스트림을 꺼내 주고, 다르면 버린다.
+fn take_reusable<S>(
+    idle: &mut Option<Parked<S>>,
+    rate: f64,
+    channels: usize,
+) -> Option<OpenStream<S>> {
+    idle.take()
+        .filter(|parked| parked.rate == rate && parked.channels == channels)
+        .map(|parked| parked.open)
+}
+
 struct CpalAudioDriver {
-    state: Mutex<ActivePlayback<cpal::Stream>>,
+    state: Mutex<ActivePlayback<OpenStream<cpal::Stream>>>,
+    idle: Arc<Mutex<Option<Parked<cpal::Stream>>>>,
 }
 
 impl CpalAudioDriver {
+    /// 다음 청크·발화가 오지 않으면 이 시간 뒤 스트림을 닫아 장치를 놓아 준다.
+    const IDLE_KEEP: std::time::Duration = std::time::Duration::from_secs(1);
+
     fn new() -> Self {
         CpalAudioDriver {
             state: Mutex::new(ActivePlayback::new()),
+            idle: Arc::new(Mutex::new(None)),
         }
     }
 
-    fn fade_and_stop(active: Option<(Arc<PlaybackState>, cpal::Stream)>) {
+    fn park(&self, rate: f64, channels: usize, open: OpenStream<cpal::Stream>) {
+        let mut idle = self.idle.lock().unwrap();
+        let token = idle
+            .as_ref()
+            .map_or(0, |parked| parked.token.wrapping_add(1));
+        *idle = Some(Parked {
+            token,
+            rate,
+            channels,
+            open,
+        });
+        drop(idle);
+        let idle = self.idle.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Self::IDLE_KEEP);
+            let mut idle = idle.lock().unwrap();
+            if idle.as_ref().is_some_and(|parked| parked.token == token) {
+                *idle = None;
+            }
+        });
+    }
+
+    fn fade_and_stop(active: Option<(Arc<PlaybackState>, OpenStream<cpal::Stream>)>) {
         if let Some((state, _stream)) = active {
             state.stopped.store(true, Ordering::SeqCst);
             // 스트림을 놓기 전에 페이드아웃이 끝나길 기다린다. 콜백이 완료를 알리면 재생 스레드도 함께 깬다.
@@ -361,44 +414,57 @@ impl AudioEngineDriving for CpalAudioDriver {
             output_rate,
             output_channels,
         ));
-        let callback_state = state.clone();
-        let error_state = state.clone();
+        let reusable = take_reusable(&mut self.idle.lock().unwrap(), output_rate, output_channels);
+        let open = if let Some(open) = reusable {
+            *open.slot.lock().unwrap() = state.clone();
+            open
+        } else {
+            let slot = Arc::new(Mutex::new(state.clone()));
+            let (callback_slot, error_slot) = (slot.clone(), slot.clone());
+            let stream = device
+                .build_output_stream(
+                    config,
+                    move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
+                        // 칸을 바꾸는 순간과 겹치면 이번 콜백만 무음으로 채운다(오디오 스레드는 기다리지 않는다).
+                        match callback_slot.try_lock() {
+                            Ok(state) => state.fill(data),
+                            Err(_) => data.fill(0.0),
+                        }
+                    },
+                    move |error: cpal::Error| {
+                        // DeviceChanged는 cpal이 스트림을 새 기본 장치로 옮기므로 계속 재생한다.
+                        if matches!(
+                            error.kind(),
+                            cpal::ErrorKind::DeviceNotAvailable
+                                | cpal::ErrorKind::StreamInvalidated
+                                | cpal::ErrorKind::HostUnavailable
+                        ) {
+                            error_slot.lock().unwrap().signal_failed();
+                        }
+                    },
+                    None,
+                )
+                .map_err(|_| AudioPlayerError::PlaybackFailed)?;
 
-        let stream = device
-            .build_output_stream(
-                config,
-                move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| {
-                    callback_state.fill(data);
-                },
-                move |error: cpal::Error| {
-                    // DeviceChanged는 cpal이 스트림을 새 기본 장치로 옮기므로 계속 재생한다.
-                    if matches!(
-                        error.kind(),
-                        cpal::ErrorKind::DeviceNotAvailable
-                            | cpal::ErrorKind::StreamInvalidated
-                            | cpal::ErrorKind::HostUnavailable
-                    ) {
-                        error_state.signal_failed();
-                    }
-                },
-                None,
-            )
-            .map_err(|_| AudioPlayerError::PlaybackFailed)?;
+            if !self.state.lock().unwrap().is_current(generation) {
+                drop(stream);
+                return Ok(());
+            }
 
-        if !self.state.lock().unwrap().is_current(generation) {
-            drop(stream);
-            return Ok(());
-        }
-
-        stream
-            .play()
-            .map_err(|_| AudioPlayerError::PlaybackFailed)?;
+            stream
+                .play()
+                .map_err(|_| AudioPlayerError::PlaybackFailed)?;
+            OpenStream {
+                _stream: stream,
+                slot,
+            }
+        };
 
         let rejected = self
             .state
             .lock()
             .unwrap()
-            .install(generation, state.clone(), stream);
+            .install(generation, state.clone(), open);
         if rejected.is_some() {
             // `build_output_stream`/`stream.play` 도중 `stop()`이나 새 `play()`가 호출됐다 — 즉시 스트림을 놓아 재생을 중단한다.
             drop(rejected);
@@ -408,13 +474,17 @@ impl AudioEngineDriving for CpalAudioDriver {
         // 정상 종료든 타임아웃/장치 오류든 이미 끝났거나 멈춘 스트림이므로 FADE_WAIT 없이 즉시 해제한다.
         let outcome = state.wait(PlaybackState::wait_limit(playback_frames, output_rate));
         let finished = self.state.lock().unwrap().finish(generation);
-        drop(finished);
+        // 정상으로 끝난 스트림은 남은 꼬리를 마저 내보내며 다음 청크를 기다린다.
+        if let (Ok(()), Some((_, open))) = (&outcome, finished) {
+            self.park(output_rate, output_channels, open);
+        }
         outcome
     }
 
     fn stop(&self) {
         let active = self.state.lock().unwrap().cancel();
         Self::fade_and_stop(active);
+        self.idle.lock().unwrap().take();
     }
 
     fn rebuild(&self) -> Result<(), AudioPlayerError> {
@@ -624,6 +694,35 @@ mod tests {
         );
         assert_eq!(result, Err(AudioPlayerError::InvalidBuffer));
         assert_eq!(*driver.play_attempts.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn parked_stream_is_reused_only_for_the_same_output_format() {
+        let slot = || {
+            Arc::new(Mutex::new(Arc::new(PlaybackState::new(
+                vec![0.0],
+                44_100.0,
+                2,
+            ))))
+        };
+        let parked = |stream| Parked {
+            token: 1,
+            rate: 44_100.0,
+            channels: 2,
+            open: OpenStream {
+                _stream: stream,
+                slot: slot(),
+            },
+        };
+        let mut idle = Some(parked("a"));
+        assert!(take_reusable(&mut idle, 48_000.0, 2).is_none());
+        assert!(idle.is_none(), "형식이 다르면 버린다");
+        let mut idle = Some(parked("b"));
+        assert!(take_reusable(&mut idle, 44_100.0, 1).is_none());
+        let mut idle = Some(parked("c"));
+        assert_eq!(take_reusable(&mut idle, 44_100.0, 2).unwrap()._stream, "c");
+        assert!(idle.is_none());
+        assert!(take_reusable::<&str>(&mut None, 44_100.0, 2).is_none());
     }
 
     #[test]
