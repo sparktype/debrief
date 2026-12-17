@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, Ke
 use ratatui::crossterm::{execute, terminal};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 use vox_core::configuration::BriefingSetting;
@@ -494,16 +494,21 @@ fn run_outside(
     terminal.clear()
 }
 
-const HELP: &str = "↑↓ 이동 · ←→ 변경 · p 듣기 · r 재시작 · i 설치 · q 닫기";
+/// 60칸에 다 들어가지 않아 두 줄로 나눈다.
+const HELP: [&str; 2] = [
+    "↑↓ 이동 · ←→ 변경 · Tab 탭 · p 듣기",
+    "r 재시작 · i 설치 · q 닫기",
+];
 const STATUS_LABEL_WIDTH: usize = 9;
 const LABEL_WIDTH: usize = 16;
 
 pub fn draw(frame: &mut Frame, state: &QuickSettings, status: &[(&str, String)]) {
-    let [status_area, settings_area, help_area] = Layout::vertical([
+    let [status_area, tab_area, settings_area, help_area] = Layout::vertical([
         Constraint::Length(status.len() as u16 + 2),
+        Constraint::Length(1),
         // 가장 긴 탭에 맞춰 고정해 탭을 바꿔도 화면이 흔들리지 않게 한다.
         Constraint::Length(MAX_TAB_ITEMS as u16 + 2),
-        Constraint::Length(1),
+        Constraint::Length(HELP.len() as u16),
     ])
     .areas(frame.area());
 
@@ -519,6 +524,22 @@ pub fn draw(frame: &mut Frame, state: &QuickSettings, status: &[(&str, String)])
         Paragraph::new(status_lines).block(Block::bordered().title(title)),
         status_area,
     );
+
+    let tabs: Vec<Span> = Tab::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, tab)| {
+            if index == state.tab {
+                Span::styled(
+                    format!(" [{}] ", tab.title()),
+                    Style::new().add_modifier(Modifier::REVERSED),
+                )
+            } else {
+                Span::raw(format!("  {}  ", tab.title()))
+            }
+        })
+        .collect();
+    frame.render_widget(Paragraph::new(Line::from(tabs)), tab_area);
 
     let rows: Vec<Line> = state
         .current_tab()
@@ -549,14 +570,19 @@ pub fn draw(frame: &mut Frame, state: &QuickSettings, status: &[(&str, String)])
         })
         .collect();
     frame.render_widget(
-        Paragraph::new(rows).block(Block::bordered().title(" 빠른 설정 ")),
+        Paragraph::new(rows)
+            .block(Block::bordered().title(format!(" {} ", state.current_tab().title()))),
         settings_area,
     );
 
-    frame.render_widget(
-        Paragraph::new(format!(" {}", state.message.as_deref().unwrap_or(HELP))),
-        help_area,
-    );
+    let help: Vec<Line> = match &state.message {
+        Some(message) => vec![Line::from(format!(" {message}"))],
+        None => HELP
+            .iter()
+            .map(|line| Line::from(format!(" {line}")))
+            .collect(),
+    };
+    frame.render_widget(Paragraph::new(help), help_area);
 }
 
 #[cfg(test)]
@@ -807,7 +833,7 @@ mod tests {
 
     fn render(state: &QuickSettings) -> ratatui::buffer::Buffer {
         let mut terminal =
-            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 16)).unwrap();
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
         let rows = vec![
             ("데몬", "실행 중 · 소켓 응답".to_string()),
             ("모델", "mlx-community/Qwen3".to_string()),
@@ -835,36 +861,63 @@ mod tests {
             .join("\n")
     }
 
+    fn render_tab(tab: usize) -> ratatui::buffer::Buffer {
+        let home = tempfile::tempdir().unwrap();
+        let mut state = QuickSettings::load(home.path());
+        state.apply(Action::GoTab(tab));
+        render(&state)
+    }
+
     #[test]
-    fn renders_boxes_and_all_labels() {
+    fn renders_boxes_and_status() {
         let home = tempfile::tempdir().unwrap();
         let text = all_text(&render(&QuickSettings::load(home.path())));
         for needle in [
-            "빠른 설정",
             "실행 중 · 소켓 응답",
             "mlx-community/Qwen3",
+            "Tab 탭",
             "r 재시작",
             "i 설치",
             "q 닫기",
         ] {
             assert!(text.contains(needle), "{needle} 없음:\n{text}");
         }
-        for item in Tab::Basic.items() {
-            assert!(text.contains(item.label()), "{} 없음", item.label());
+    }
+
+    #[test]
+    fn tab_bar_marks_current_tab() {
+        let text = all_text(&render_tab(1));
+        assert!(text.contains("[브리핑]"), "{text}");
+        assert!(text.contains(" 기본 "), "{text}");
+        assert!(!text.contains("[기본]"), "{text}");
+    }
+
+    #[test]
+    fn every_tab_shows_its_labels() {
+        for (index, tab) in Tab::ALL.iter().enumerate() {
+            let text = all_text(&render_tab(index));
+            for item in tab.items() {
+                assert!(
+                    text.contains(item.label()),
+                    "{} 없음:\n{text}",
+                    item.label()
+                );
+            }
         }
     }
 
     #[test]
-    fn right_border_aligned_with_korean_labels() {
-        let home = tempfile::tempdir().unwrap();
-        let buffer = render(&QuickSettings::load(home.path()));
-        for (top, bottom) in [(0, 3), (4, 12)] {
-            assert_eq!(buffer[(59, top)].symbol(), "┐");
-            for y in top + 1..bottom {
-                let row = row_text(&buffer, y);
-                assert_eq!(buffer[(59, y)].symbol(), "│", "row {y}: {row}");
+    fn every_tab_keeps_right_border() {
+        for tab in 0..Tab::ALL.len() {
+            let buffer = render_tab(tab);
+            for (top, bottom) in [(0, 3), (5, 13)] {
+                assert_eq!(buffer[(59, top)].symbol(), "┐", "tab {tab}");
+                for y in top + 1..bottom {
+                    let row = row_text(&buffer, y);
+                    assert_eq!(buffer[(59, y)].symbol(), "│", "tab {tab} row {y}: {row}");
+                }
+                assert_eq!(buffer[(59, bottom)].symbol(), "┘", "tab {tab}");
             }
-            assert_eq!(buffer[(59, bottom)].symbol(), "┘");
         }
     }
 
