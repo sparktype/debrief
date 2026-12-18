@@ -34,7 +34,7 @@ fn main() {
 
     match command {
         VoxCommand::Daemon => run_daemon(&home),
-        other => std::process::exit(run_command(other, &home)),
+        other => std::process::exit(run_command(other, &home, Output::Cli)),
     }
 }
 
@@ -263,7 +263,22 @@ fn run_init(home: &std::path::Path, repair: bool) -> i32 {
     0
 }
 
-fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
+#[derive(Clone, Copy)]
+enum Output {
+    Cli,
+    Ui,
+}
+
+impl Output {
+    fn message<'a>(self, cli: &'a str, ui: &'a str) -> &'a str {
+        match self {
+            Self::Cli => cli,
+            Self::Ui => ui,
+        }
+    }
+}
+
+fn run_command(command: VoxCommand, home: &std::path::Path, output: Output) -> i32 {
     match command {
         VoxCommand::Help => {
             println!("{}", VoxCommand::usage_text());
@@ -297,13 +312,22 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
                     println!("installed: {}", names.join(","));
                     println!("binary: {}", paths.executable_url.display());
                     if result.codex_review_required {
-                        println!("Codex에서 /hooks를 열어 vox hook을 검토하고 신뢰하세요.");
+                        println!(
+                            "{}",
+                            output.message(
+                                "Codex에서 /hooks를 열어 vox hook을 검토하고 신뢰하세요.",
+                                "Open /hooks in Codex to review and trust the vox hook."
+                            )
+                        );
                     }
                     print_preserved_files(&result.preserved_modified_files);
                     if let Some(next) =
                         vox_core::install_chime::InstallChime::play_or_next_step(home)
                     {
-                        println!("{next}");
+                        println!(
+                            "{}",
+                            output.message(next, "Run 'vox init' to prepare the voice runtime.")
+                        );
                     }
                     0
                 }
@@ -313,13 +337,25 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
                         "command_failed",
                         &RuntimeInstallerError::ExecutablePathIsDirectory.description(),
                     );
-                    eprintln!("{}", CliMessages::EXECUTABLE_PATH_IS_DIRECTORY);
+                    eprintln!(
+                        "{}",
+                        output.message(
+                            CliMessages::EXECUTABLE_PATH_IS_DIRECTORY,
+                            "The executable path is a directory."
+                        )
+                    );
                     1
                 }
                 Err(error) => {
                     let detail = error.description();
                     let _ = live_diagnostics(home).record_error("app", "command_failed", &detail);
-                    eprintln!("{}", CliMessages::command_failed("app/command_failed"));
+                    eprintln!(
+                        "{}",
+                        output.message(
+                            &CliMessages::command_failed("app/command_failed"),
+                            "Installation failed. Run 'vox doctor' (app/command_failed)."
+                        )
+                    );
                     1
                 }
             }
@@ -357,9 +393,9 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
             run_control(home, if all { Control::SkipAll } else { Control::Skip })
         }
         VoxCommand::Replay(count) => run_control(home, Control::Replay(count)),
-        VoxCommand::Start => run_start(home),
-        VoxCommand::Stop => run_stop(home),
-        VoxCommand::Restart => run_restart(home),
+        VoxCommand::Start => run_start(home, output),
+        VoxCommand::Stop => run_stop(home, output),
+        VoxCommand::Restart => run_restart(home, output),
         VoxCommand::Status { line: false } => {
             println!("{}", live_diagnostics(home).status_text());
             0
@@ -422,20 +458,25 @@ fn run_command(command: VoxCommand, home: &std::path::Path) -> i32 {
         }
         VoxCommand::Ui => ui::run(
             home,
-            || live_diagnostics(home).service_rows(),
+            |active| live_diagnostics(home).service_state_and_rows(active),
             request_voice_preview,
-            run_restart,
-            |home| {
-                run_command(
-                    VoxCommand::Install {
-                        codex: false,
-                        claude: false,
-                        grok: false,
-                        gemini: false,
-                        repair: false,
-                    },
-                    home,
-                )
+            ui::Commands {
+                start: |home| run_start(home, Output::Ui),
+                restart: |home| run_restart(home, Output::Ui),
+                stop: |home| run_stop(home, Output::Ui),
+                install: |home| {
+                    run_command(
+                        VoxCommand::Install {
+                            codex: false,
+                            claude: false,
+                            grok: false,
+                            gemini: false,
+                            repair: false,
+                        },
+                        home,
+                        Output::Ui,
+                    )
+                },
             },
         ),
         VoxCommand::Daemon => unreachable!("handled in main() before run_command"),
@@ -446,7 +487,7 @@ fn request_voice_preview(home: &std::path::Path, voice: String) -> Result<(), &'
     let paths = VoxPaths::for_home(home);
     let config = vox_core::VoxConfiguration::load(&paths.config_url);
     if config.muted {
-        return Err("음소거 중입니다.");
+        return Err("Audio is muted.");
     }
     // 영어 듣기 중이면 영어, 아니면 한국어 문장으로 같은 목소리를 들려준다.
     let mut request = vox_core::install_chime::InstallChime::request(config.english);
@@ -460,25 +501,37 @@ fn request_voice_preview(home: &std::path::Path, voice: String) -> Result<(), &'
     .into();
     UnixSocketClient::new(paths.socket_url)
         .submit(&request)
-        .map_err(|_| "미리 듣기를 요청하지 못했습니다. vox doctor로 연결을 확인하세요.")
+        .map_err(|_| "Preview failed. Check the connection with 'vox doctor'.")
 }
 
-fn run_start(home: &std::path::Path) -> i32 {
+fn run_start(home: &std::path::Path, output: Output) -> i32 {
     let source_executable = current_executable_url();
     let launchctl = ProcessLaunchctlRunner::new();
     let runtime = make_runtime(home, source_executable, &launchctl);
     match runtime.start() {
         Ok(ServiceStartResult::AlreadyRunning) => {
-            println!("{}", CliMessages::ALREADY_RUNNING);
+            println!(
+                "{}",
+                output.message(CliMessages::ALREADY_RUNNING, "Daemon is already running.")
+            );
             0
         }
         Ok(ServiceStartResult::Started) => {
             wait_for_daemon(home);
-            println!("{}", CliMessages::STARTED);
+            println!(
+                "{}",
+                output.message(CliMessages::STARTED, "Daemon started.")
+            );
             0
         }
         Err(RuntimeInstallerError::LaunchAgentMissing) => {
-            eprintln!("{}", CliMessages::LAUNCH_AGENT_MISSING);
+            eprintln!(
+                "{}",
+                output.message(
+                    CliMessages::LAUNCH_AGENT_MISSING,
+                    "LaunchAgent missing. Run 'vox install'."
+                )
+            );
             1
         }
         Err(error) => {
@@ -487,7 +540,13 @@ fn run_start(home: &std::path::Path) -> i32 {
                 "start_failed",
                 &format!("{error:?}"),
             );
-            eprintln!("{}", CliMessages::start_failed("daemon/start_failed"));
+            eprintln!(
+                "{}",
+                output.message(
+                    &CliMessages::start_failed("daemon/start_failed"),
+                    "Failed to start the daemon. Run 'vox doctor' (daemon/start_failed)."
+                )
+            );
             1
         }
     }
@@ -500,18 +559,27 @@ fn wait_for_daemon(home: &std::path::Path) {
         .wait_until_reachable(vox_core::UnixSocketClient::STARTUP_WAIT);
 }
 
-fn run_restart(home: &std::path::Path) -> i32 {
-    download_selected_models(home);
+fn run_restart(home: &std::path::Path, output: Output) -> i32 {
+    download_selected_models(home, output);
     let launchctl = ProcessLaunchctlRunner::new();
     let runtime = make_runtime(home, current_executable_url(), &launchctl);
     match runtime.restart() {
         Ok(()) => {
             wait_for_daemon(home);
-            println!("{}", CliMessages::RESTARTED);
+            println!(
+                "{}",
+                output.message(CliMessages::RESTARTED, "Daemon restarted.")
+            );
             0
         }
         Err(RuntimeInstallerError::LaunchAgentMissing) => {
-            eprintln!("{}", CliMessages::LAUNCH_AGENT_MISSING);
+            eprintln!(
+                "{}",
+                output.message(
+                    CliMessages::LAUNCH_AGENT_MISSING,
+                    "LaunchAgent missing. Run 'vox install'."
+                )
+            );
             1
         }
         Err(error) => {
@@ -520,16 +588,30 @@ fn run_restart(home: &std::path::Path) -> i32 {
                 "start_failed",
                 &format!("{error:?}"),
             );
-            eprintln!("{}", CliMessages::start_failed("daemon/start_failed"));
+            eprintln!(
+                "{}",
+                output.message(
+                    &CliMessages::start_failed("daemon/start_failed"),
+                    "Failed to start the daemon. Run 'vox doctor' (daemon/start_failed)."
+                )
+            );
             1
         }
     }
 }
 
 /// 설정에서 고른 엔진 모델 중 없는 것을 재시작 전에 받는다. 실패해도 재시작은 하고 그 엔진은 qwen으로 읽힌다.
-fn download_selected_models(home: &std::path::Path) {
+fn download_selected_models(home: &std::path::Path, output: Output) {
     let configuration = vox_core::VoxConfiguration::load(&VoxPaths::for_home(home).config_url);
-    let progress = |step: &str| println!("{step}");
+    let progress = |step: &str| {
+        println!(
+            "{}",
+            output.message(
+                step,
+                "Downloading a voice model. This may take a few minutes."
+            )
+        )
+    };
     let results = vox_core::runtime_init::download_selected_models(
         home,
         &configuration,
@@ -538,10 +620,18 @@ fn download_selected_models(home: &std::path::Path) {
     );
     for (engine, result) in results {
         match result {
-            Ok(()) => println!("{} 모델을 준비했습니다.", engine.label()),
+            Ok(()) => println!(
+                "{} {}",
+                engine.label(),
+                output.message("모델을 준비했습니다.", "model is ready.")
+            ),
             Err(error) => {
                 let (component, code) = error.record_parts();
                 let _ = live_diagnostics(home).record_error(component, code, &error.detail());
+                if let Output::Ui = output {
+                    eprintln!("Could not prepare {}. Using Qwen3 instead. Run 'vox doctor' ({component}/{code}).", engine.label());
+                    continue;
+                }
                 eprintln!(
                     "{} 모델을 준비하지 못해 Qwen3로 읽습니다. {}",
                     engine.label(),
@@ -552,19 +642,28 @@ fn download_selected_models(home: &std::path::Path) {
     }
 }
 
-fn run_stop(home: &std::path::Path) -> i32 {
+fn run_stop(home: &std::path::Path, output: Output) -> i32 {
     let source_executable = current_executable_url();
     let launchctl = ProcessLaunchctlRunner::new();
     let runtime = make_runtime(home, source_executable, &launchctl);
     match runtime.stop() {
         Ok(()) => {
-            println!("{}", CliMessages::STOPPED);
+            println!(
+                "{}",
+                output.message(CliMessages::STOPPED, "Daemon stopped.")
+            );
             0
         }
         Err(error) => {
             let _ =
                 live_diagnostics(home).record_error("daemon", "stop_failed", &format!("{error:?}"));
-            eprintln!("{}", CliMessages::stop_failed("daemon/stop_failed"));
+            eprintln!(
+                "{}",
+                output.message(
+                    &CliMessages::stop_failed("daemon/stop_failed"),
+                    "Failed to stop the daemon. Run 'vox doctor' (daemon/stop_failed)."
+                )
+            );
             1
         }
     }

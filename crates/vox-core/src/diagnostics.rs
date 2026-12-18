@@ -15,6 +15,19 @@ pub enum DaemonProcessState {
     Invalid,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceState {
+    On,
+    Off,
+    Warning { running: bool },
+}
+
+impl ServiceState {
+    pub fn is_running(self) -> bool {
+        matches!(self, Self::On | Self::Warning { running: true })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct StatusSnapshot {
     pub mode: VoxMode,
@@ -437,44 +450,71 @@ impl<'a> Diagnostics<'a> {
 
     /// `vox ui` 상태 박스 줄: 데몬, 모델(저장소·준비 여부), 첫 소리 지연.
     pub fn service_rows(&self) -> Vec<(&'static str, String)> {
-        let snapshot = self.status();
-        let socket = if !snapshot.socket_present {
-            "소켓 없음"
-        } else if snapshot.socket_reachable {
-            "소켓 응답"
-        } else {
-            "소켓 응답 없음"
-        };
+        self.service_state_and_rows(None).1
+    }
+
+    pub fn service_state_and_rows(
+        &self,
+        active: Option<crate::tts_engine::TtsEngine>,
+    ) -> (ServiceState, Vec<(&'static str, String)>) {
         let configuration = VoxConfiguration::load(&self.paths.config_url);
-        let engines = format!(
-            "한국어 {} · 영어 {}",
-            configuration.korean_engine.label(),
-            configuration.english_engine.label()
-        );
-        let pending: Vec<&str> = Self::selected_extra_engines(&configuration)
-            .into_iter()
-            .filter(|engine| !engine.model_ready(&self.paths.home))
-            .map(|engine| engine.label())
-            .collect();
-        let model = if !snapshot.runtime_healthy {
-            "준비 안 됨 — `vox init`을 실행해 주세요".to_string()
-        } else if !pending.is_empty() {
-            format!("{} 모델은 다음 재시작 때 받습니다", pending.join("·"))
-        } else {
-            "준비됨".to_string()
+        let manifest = InstallManifest::load(&self.paths.install_manifest_url).unwrap_or_default();
+        let snapshot = self.status_with(&configuration, &manifest);
+        let state = match (
+            snapshot.process,
+            snapshot.socket_present,
+            snapshot.socket_reachable,
+        ) {
+            (DaemonProcessState::Running, true, true) => ServiceState::On,
+            (DaemonProcessState::Missing, false, false) => ServiceState::Off,
+            _ => ServiceState::Warning {
+                running: snapshot.process == DaemonProcessState::Running
+                    || snapshot.socket_reachable,
+            },
         };
-        vec![
+        let process = match snapshot.process {
+            DaemonProcessState::Running => "Running",
+            DaemonProcessState::Missing => "Stopped",
+            DaemonProcessState::Stale => "Stale PID",
+            DaemonProcessState::Invalid => "Invalid PID",
+        };
+        let socket = if !snapshot.socket_present {
+            "No socket"
+        } else if snapshot.socket_reachable {
+            "Socket OK"
+        } else {
+            "Socket unresponsive"
+        };
+        let model = |engine: crate::tts_engine::TtsEngine| {
+            let status = if active == Some(engine) {
+                "Downloading"
+            } else if !engine.model_ready(&self.paths.home) {
+                "Not downloaded"
+            } else if !snapshot.runtime_healthy {
+                "Setup needed"
+            } else {
+                "Ready"
+            };
+            format!("{} · {status} · {}", engine.label(), engine.download_size())
+        };
+        let rows = vec![
+            ("Daemon", format!("{process} · {socket}")),
+            ("Korean model", model(configuration.korean_engine)),
+            ("English model", model(configuration.english_engine)),
             (
-                "데몬",
-                format!("{} · {socket}", Self::process_label(snapshot.process)),
+                "First audio",
+                crate::latency_log::LatencyLog::read_summary(&self.paths.latency_url)
+                    .map(|(p50, p95, n)| {
+                        format!(
+                            "p50 {:.1}s · p95 {:.1}s (n={n})",
+                            p50 as f64 / 1000.0,
+                            p95 as f64 / 1000.0
+                        )
+                    })
+                    .unwrap_or_else(|| "No samples".into()),
             ),
-            ("모델", engines),
-            ("", model),
-            (
-                "첫 소리",
-                crate::latency_log::LatencyLog::status_value(&self.paths.latency_url),
-            ),
-        ]
+        ];
+        (state, rows)
     }
 
     pub fn status_line(&self, daemon_reachable: bool) -> String {
@@ -1487,21 +1527,52 @@ mod tests {
     }
 
     #[test]
+    fn service_state_checks_both_process_and_socket() {
+        let home = temporary_home();
+        let paths = VoxPaths::for_home(&home);
+        let state = |running, reachable| {
+            Diagnostics::with_checks(&home, |_| running, |_| reachable)
+                .service_state_and_rows(None)
+                .0
+        };
+        assert_eq!(state(false, false), ServiceState::Off);
+        fs::create_dir_all(paths.pid_url.parent().unwrap()).unwrap();
+        fs::write(&paths.pid_url, "123").unwrap();
+        assert_eq!(state(true, false), ServiceState::Warning { running: true });
+        fs::create_dir_all(paths.socket_url.parent().unwrap()).unwrap();
+        fs::write(&paths.socket_url, "").unwrap();
+        assert_eq!(state(true, false), ServiceState::Warning { running: true });
+        assert_eq!(state(false, true), ServiceState::Warning { running: true });
+        assert_eq!(
+            state(false, false),
+            ServiceState::Warning { running: false }
+        );
+        assert_eq!(state(true, true), ServiceState::On);
+        fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
     fn service_rows_show_daemon_model_and_latency() {
         let home = temporary_home();
         let diagnostics = Diagnostics::with_process_check(&home, |_| false);
         let rows = diagnostics.service_rows();
         let labels: Vec<_> = rows.iter().map(|(label, _)| *label).collect();
-        assert_eq!(labels, ["데몬", "모델", "", "첫 소리"]);
-        assert_eq!(rows[0].1, "없음 · 소켓 없음");
-        assert_eq!(rows[1].1, "한국어 Qwen3 · 영어 Qwen3");
-        assert!(rows[2].1.contains("vox init"));
+        assert_eq!(
+            labels,
+            ["Daemon", "Korean model", "English model", "First audio"]
+        );
+        assert_eq!(rows[0].1, "Stopped · No socket");
+        assert_eq!(rows[1].1, "Qwen3 · Not downloaded · 3.08 GB");
+        assert_eq!(rows[2].1, rows[1].1);
         crate::runtime_init::write_healthy_runtime_for_test(&home);
-        assert_eq!(diagnostics.service_rows()[2].1, "준비됨");
+        assert_eq!(diagnostics.service_rows()[2].1, "Qwen3 · Ready · 3.08 GB");
         save_engines(&home, crate::tts_engine::TtsEngine::Ming);
         let rows = diagnostics.service_rows();
-        assert_eq!(rows[1].1, "한국어 Ming · 영어 Qwen3");
-        assert_eq!(rows[2].1, "Ming 모델은 다음 재시작 때 받습니다");
+        assert_eq!(rows[1].1, "Ming · Not downloaded · 1.62 GB");
+        assert_eq!(rows[2].1, "Qwen3 · Ready · 3.08 GB");
+        let (_, rows) =
+            diagnostics.service_state_and_rows(Some(crate::tts_engine::TtsEngine::Ming));
+        assert_eq!(rows[1].1, "Ming · Downloading · 1.62 GB");
         fs::remove_dir_all(&home).ok();
     }
 

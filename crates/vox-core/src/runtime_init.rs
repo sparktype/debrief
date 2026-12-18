@@ -431,6 +431,64 @@ impl<'a> RuntimeInit<'a> {
     }
 }
 
+/// UI에서 고른 모델 하나만 준비한다. 추가 모델도 기본 Qwen 런타임이 필요하다.
+pub fn download_ui_model(
+    home: &Path,
+    engine: crate::tts_engine::TtsEngine,
+    commands: &dyn RuntimeCommands,
+    progress: &dyn Fn(&str),
+) -> Result<(), RuntimeInitError> {
+    let runtime = RuntimeInit::new(home, commands);
+    if !RuntimeState::inspect(&runtime.paths).healthy() {
+        runtime.run(false, progress)?;
+    }
+    if engine == crate::tts_engine::TtsEngine::Qwen || engine.model_ready(home) {
+        return Ok(());
+    }
+    download_extra_model(home, engine, &runtime.paths, commands, progress)
+}
+
+fn download_extra_model(
+    home: &Path,
+    engine: crate::tts_engine::TtsEngine,
+    paths: &RuntimePaths,
+    commands: &dyn RuntimeCommands,
+    progress: &dyn Fn(&str),
+) -> Result<(), RuntimeInitError> {
+    let directory = engine.model_directory(home);
+    let needed = engine.model_bytes();
+    if let Some(free) = commands.free_bytes(&nearest_existing(&directory)) {
+        if free < needed {
+            return Err(RuntimeInitError::DiskSpace { free, needed });
+        }
+    }
+    let failed = RuntimeInitError::ModelDownloadFailed;
+    fs::create_dir_all(&directory).map_err(|e| failed(e.to_string()))?;
+    progress(&format!(
+        "{} 모델을 내려받고 있습니다. 몇 분 걸릴 수 있습니다.",
+        engine.label()
+    ));
+    let model = engine.model();
+    let text = |path: &Path| path.to_string_lossy().to_string();
+    commands
+        .run(
+            &paths.python,
+            &[
+                "-I".into(),
+                text(&paths.worker),
+                "download".into(),
+                model.repo.into(),
+                text(&directory),
+                "--revision".into(),
+                model.revision.into(),
+            ],
+        )
+        .map_err(failed)?;
+    engine
+        .mark_model_ready(home)
+        .map_err(|e| failed(e.to_string()))
+}
+
 /// `vox restart` 전에 설정에서 쓰는 qwen 외 엔진 중 모델이 없는 것을 받는다. 엔진마다 결과를 돌려준다.
 /// 런타임(venv)이 없으면 아무것도 하지 않는다(`vox init`이 먼저다). 데몬은 내려받지 않는다.
 pub fn download_selected_models(
@@ -450,40 +508,7 @@ pub fn download_selected_models(
         .into_iter()
         .filter(|engine| *engine != TtsEngine::Qwen && !engine.model_ready(home))
         .map(|engine| {
-            let result = (|| {
-                let directory = engine.model_directory(home);
-                let needed = engine.model_bytes();
-                if let Some(free) = commands.free_bytes(&nearest_existing(&directory)) {
-                    if free < needed {
-                        return Err(RuntimeInitError::DiskSpace { free, needed });
-                    }
-                }
-                let failed = RuntimeInitError::ModelDownloadFailed;
-                fs::create_dir_all(&directory).map_err(|e| failed(e.to_string()))?;
-                progress(&format!(
-                    "{} 모델을 내려받고 있습니다. 몇 분 걸릴 수 있습니다.",
-                    engine.label()
-                ));
-                let model = engine.model();
-                let text = |path: &Path| path.to_string_lossy().to_string();
-                commands
-                    .run(
-                        &paths.python,
-                        &[
-                            "-I".into(),
-                            text(&paths.worker),
-                            "download".into(),
-                            model.repo.into(),
-                            text(&directory),
-                            "--revision".into(),
-                            model.revision.into(),
-                        ],
-                    )
-                    .map_err(failed)?;
-                engine
-                    .mark_model_ready(home)
-                    .map_err(|e| failed(e.to_string()))
-            })();
+            let result = download_extra_model(home, engine, &paths, commands, progress);
             (engine, result)
         })
         .collect()
@@ -829,6 +854,45 @@ mod tests {
             english_engine: english,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn ui_prepares_qwen_once_and_skips_a_healthy_runtime() {
+        let dir = home();
+        let fake = Fake::ok();
+        download_ui_model(dir.path(), TtsEngine::Qwen, &fake, &|_| {}).unwrap();
+        assert!(RuntimeState::inspect(&RuntimePaths::for_home(dir.path())).healthy());
+        assert_eq!(
+            fake.labels()
+                .iter()
+                .filter(|label| *label == "py download")
+                .count(),
+            1
+        );
+        let second = Fake::ok();
+        download_ui_model(dir.path(), TtsEngine::Qwen, &second, &|_| {}).unwrap();
+        assert!(second.labels().is_empty());
+    }
+
+    #[test]
+    fn ui_downloads_only_the_requested_extra_model_once() {
+        let (dir, _) = prepared_home();
+        let fake = Fake::ok();
+        for _ in 0..2 {
+            download_ui_model(dir.path(), TtsEngine::Ming, &fake, &|_| {}).unwrap();
+        }
+        assert_eq!(fake.labels(), ["py download"]);
+        assert!(TtsEngine::Ming.model_ready(dir.path()));
+        assert!(!TtsEngine::Supertonic.model_ready(dir.path()));
+    }
+
+    #[test]
+    fn ui_requires_a_working_base_runtime_before_downloading_extra_models() {
+        let dir = home();
+        let fake = Fake::ok().handshake_results(&[false]);
+        let result = download_ui_model(dir.path(), TtsEngine::Supertonic, &fake, &|_| {});
+        assert!(matches!(result, Err(RuntimeInitError::HandshakeFailed(_))));
+        assert!(!TtsEngine::Supertonic.model_ready(dir.path()));
     }
 
     #[test]
@@ -1329,11 +1393,11 @@ mod tests {
     #[test]
     fn live_handshake_rejects_an_unknown_protocol() {
         let dir = home();
-        let error = live_handshake(
-            dir.path(),
-            "echo '{\"event\":\"ready\",\"protocol\":3}'\ncat >/dev/null\n",
-        )
-        .unwrap_err();
-        assert!(error.contains("protocol"), "{error}");
+        for protocol in [1, 3] {
+            let ready = serde_json::json!({"event":"ready", "protocol":protocol});
+            let error = live_handshake(dir.path(), &format!("echo '{ready}'\ncat >/dev/null\n"))
+                .unwrap_err();
+            assert!(error.contains("protocol"), "{error}");
+        }
     }
 }

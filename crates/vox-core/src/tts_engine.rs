@@ -61,12 +61,24 @@ pub enum TtsEngine {
 pub struct EngineModel {
     pub repo: &'static str,
     pub revision: &'static str,
+    /// Sum of siblings[].size from the Hugging Face revision API (?blobs=true).
+    /// Update with the pinned revision. This excludes runtime and cache space.
+    pub snapshot_bytes: u64,
 }
 
 impl<'de> Deserialize<'de> for TtsEngine {
     /// 모르는 값은 설정 파일 전체를 깨지 않고 qwen으로 본다.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(Self::from_name(&String::deserialize(deserializer)?))
+    }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    match bytes {
+        0..=999 => format!("{bytes} B"),
+        1_000..=999_999 => format!("{:.1} KB", bytes as f64 / 1e3),
+        1_000_000..=999_999_999 => format!("{:.1} MB", bytes as f64 / 1e6),
+        _ => format!("{:.2} GB", bytes as f64 / 1e9),
     }
 }
 
@@ -102,17 +114,53 @@ impl TtsEngine {
             TtsEngine::Qwen => EngineModel {
                 repo: MLX_MODEL_REPO,
                 revision: MLX_MODEL_REVISION,
+                snapshot_bytes: 3_080_141_538,
             },
             TtsEngine::Ming => EngineModel {
                 repo: "mlx-community/Ming-3.0-tts-0.5B-8bit",
                 revision: "d0d1da6f627e4b3f20cc2db6ba4aee86d45343ad",
+                snapshot_bytes: 1_617_181_518,
             },
             // supertonic 1.3.1 패키지가 고정한 리비전과 같다.
             TtsEngine::Supertonic => EngineModel {
                 repo: "Supertone/supertonic-3",
                 revision: "724fb5abbf5502583fb520898d45929e62f02c0b",
+                snapshot_bytes: 403_513_201,
             },
         }
+    }
+
+    pub fn download_size(self) -> String {
+        format_bytes(self.model().snapshot_bytes)
+    }
+
+    /// Count model files and in-flight Hub files, excluding metadata and symlinks.
+    pub fn downloaded_bytes(self, home: &Path) -> u64 {
+        fn count(dir: &Path, cache: bool) -> u64 {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return 0;
+            };
+            let mut total = 0u64;
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                let bytes = if kind.is_dir() {
+                    count(&path, cache || entry.file_name() == ".cache")
+                } else if kind.is_file()
+                    && entry.file_name() != READY_MARKER
+                    && (!cache || path.extension().is_some_and(|ext| ext == "incomplete"))
+                {
+                    entry.metadata().map_or(0, |meta| meta.len())
+                } else {
+                    0
+                };
+                total = total.saturating_add(bytes);
+            }
+            total
+        }
+        count(&self.model_directory(home), false).min(self.model().snapshot_bytes)
     }
 
     /// 내려받기 전 디스크 여유 확인에 쓰는 대략의 크기.
@@ -220,6 +268,25 @@ mod tests {
             "mlx-community/Ming-3.0-tts-0.5B-8bit"
         );
         assert_eq!(TtsEngine::Supertonic.model().repo, "Supertone/supertonic-3");
+    }
+
+    #[test]
+    fn snapshot_size_and_local_bytes_exclude_metadata() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(TtsEngine::Qwen.download_size(), "3.08 GB");
+        assert_eq!(TtsEngine::Ming.download_size(), "1.62 GB");
+        let engine = TtsEngine::Supertonic;
+        assert_eq!(engine.download_size(), "403.5 MB");
+        assert_eq!(engine.downloaded_bytes(home.path()), 0);
+        let root = engine.model_directory(home.path());
+        let cache = root.join(".cache/huggingface/download");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("weights.incomplete"), [0; 100]).unwrap();
+        std::fs::write(cache.join("weights.metadata"), [0; 50]).unwrap();
+        std::fs::write(root.join("config.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(&root, root.join("loop")).unwrap();
+        engine.mark_model_ready(home.path()).unwrap();
+        assert_eq!(engine.downloaded_bytes(home.path()), 102);
     }
 
     #[test]

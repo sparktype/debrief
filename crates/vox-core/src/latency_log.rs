@@ -99,12 +99,15 @@ impl LatencyLog {
         Some((percentile(50), percentile(95), values.len()))
     }
 
-    /// `vox status`의 한 줄 값. 기록이 없으면 "기록 없음".
-    pub fn status_value(path: &Path) -> String {
-        match std::fs::read_to_string(path)
+    pub(crate) fn read_summary(path: &Path) -> Option<(u64, u64, usize)> {
+        std::fs::read_to_string(path)
             .ok()
             .and_then(|text| Self::summarize(&text))
-        {
+    }
+
+    /// `vox status`의 한 줄 값. 기록이 없으면 "기록 없음".
+    pub fn status_value(path: &Path) -> String {
+        match Self::read_summary(path) {
             Some((p50, p95, count)) => {
                 format!(
                     "p50 {:.1}초 · p95 {:.1}초 (최근 {count}건)",
