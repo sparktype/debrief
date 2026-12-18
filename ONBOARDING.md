@@ -1,8 +1,8 @@
 # vox onboarding
 
-![vox. Agents pick a line; a local daemon speaks it.](docs/images/banner.png)
+[Start with the user guide](README.md) for a first voice test and a tour of the settings. This reference covers host setup, configuration files, and the agent speech tools.
 
-Vox speaks text prepared by Codex, Claude Code, or Grok on Apple Silicon Macs. The Rust executable runs as a headless `LaunchAgent` daemon and drives a Python inference worker that `vox init` prepares with `uv`. The worker streams 24 kHz audio from **Qwen3-TTS 1.7B CustomVoice** for every utterance, including English listening mode. Agents call MCP `speak`. Repair and host wiring can use MCP `install` or the shell install command. The Korean usage guide is [README.md](README.md).
+vox runs a background service on Apple Silicon Macs. It uses Qwen3 by default and supports Ming and Supertonic as additional voice engines. The agent writes the text and calls the MCP `speak` tool.
 
 ## First installation
 
@@ -28,7 +28,7 @@ cargo build --release --locked
 
 A Homebrew install uses `/opt/homebrew/bin/vox` for LaunchAgent, MCP, and hooks. After `brew upgrade sparktype/tap/vox`, run `vox restart` (and `vox install --repair` when the CHANGELOG says so; if `vox doctor` flags `runtime.lock` or `runtime.worker`, run `vox init --repair`). A source build copies the executable to `~/.local/bin/vox`. Add `~/.local/bin` to `PATH` to run the CLI commands below.
 
-If you already run debrief, follow the [migration steps](README.md#기존-설치에서-vox로-옮기기) before registering vox with your hosts.
+If you already run debrief, follow the [migration steps](README.md#migrate-from-debrief) before registering vox with your hosts.
 
 After `vox install`:
 
@@ -53,7 +53,7 @@ vox install --repair
 
 ```sh
 vox status [--line]
-vox ui                          # all settings: Basic, Briefing, English, Voice tabs (Tab to switch, arrows change, r restart, i install, q close)
+vox ui                          # all settings: Daemon, General, Briefing, Korean, English tabs (Tab to switch, arrows change, r restart, i install, q close)
 vox session off|on|list|clear   # mute only the chat that sends the next prompt within 5 minutes
 vox skip [--all]
 vox replay [n]
@@ -66,7 +66,7 @@ vox restart
 ```
 
 - **Mode** — `normal` (default); `focus` / `quiet` / `night` suppress `priority=subagent`; quiet/night also lower volume ceilings; `verbose` includes subagent speech
-- **Mute** — pause or restore speech (`vox ui`, Basic tab)
+- **Mute** — pause or restore speech (`vox ui`, General tab)
 - **Companion voice** — turns companion-lane speech on or off in `vox ui` (work lane still plays when mute is off). The old setting commands (`vox mute`, `vox mode`, `vox companion`, `vox dnd`, `vox mic`, `vox voice`, `vox briefing`, `vox english`) now print “이 설정은 vox ui에서 바꿔 주세요.” and exit 64
 - **skip / replay** — `skip` stops the current utterance (`--all` also clears the queue); submitting a new prompt in Claude, Codex, or Grok automatically drops that session’s earlier companion briefing (decision waits, notices, and other sessions stay); a Grok `StopCancelled` with `user_interrupt` does the same; `replay [n]` replays the last n played utterances (1–10, oldest first; memory only)
 - **Earcons** — short tones before decision, attention, failure, and done notices. Set `"earcons": false` in `config.json` to turn them off; mute silences them too
@@ -77,16 +77,19 @@ Agents call MCP `speak`. Hosts spawn `/opt/homebrew/bin/vox mcp` (source build: 
 
 ## Configuration
 
-Settings live in `~/.vox/config.json`, and the model lives in `~/.vox/models/qwen3-tts-mlx/`. The daemon reloads `config.json` on every utterance. Change it with `vox ui`. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
+Settings live in `~/.vox/config.json`, and downloaded models live in `~/.vox/models/`. The daemon reloads `config.json` on every utterance. Change it with `vox ui`. An invalid value is rejected before the file changes. A file that cannot be decoded falls back to defaults for that utterance: mode `normal`, mute off, companion on.
 
 | Key | Where |
 | --- | --- |
-| `muted`, `mode`, `companionEnabled`, `dndSync`, `micSync` | `vox ui` Basic tab |
+| `english`, `muted`, `mode`, `companionEnabled`, `dndSync`, `micSync` | `vox ui` General tab |
 | `briefingStyle`, `briefingStart`, `briefingResume`, `progressIntervalSeconds` | `vox ui` Briefing tab |
-| `english`, `englishSpeed`, `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs` | `vox ui` English tab |
-| `koreanEngine`, `englishEngine`, `companionVoice`, `englishVoice` | `vox ui` Voice tab (engines: `qwen`, `ming`, `supertonic`; a missing model downloads on the next `vox restart`, and until then that language reads with Qwen3) |
+| `englishSpeed`, `englishLevel`, `englishTerms`, `englishRepeat`, `englishBilingual`, `shadowingMs` | `vox ui` English tab |
+| `koreanEngine`, `companionVoice` | `vox ui` → Korean |
+| `englishEngine`, `englishVoice` | `vox ui` → English |
 
-`volumeCeilings`, `categoryVoices`, `voiceSpeeds`, `companionVoice`, `nightWhisper`, `earcons`, `briefingReminder`, `permissionRelay`, and `pronunciations` (defaults: `vox` → `복스`, plus Codex/Grok/MCP) are stored in the same file. Playback uses the voice on each `speak` call. Companion playback follows `companionVoice` if set, otherwise the per-session rotation in `~/Library/Application Support/vox/session-voices.json`. Work-lane role voices follow the catalog in [README.md](README.md).
+Choose `qwen`, `ming`, or `supertonic` in either language tab. Use **Download model** to install the selected model and restart the daemon to load it.
+
+`volumeCeilings`, `categoryVoices`, `voiceSpeeds`, `companionVoice`, `nightWhisper`, `earcons`, `briefingReminder`, `permissionRelay`, and `pronunciations` (defaults: `vox` → `복스`, plus Codex/Grok/MCP) are stored in the same file. Playback uses the voice on each `speak` call. Companion playback follows `companionVoice` if set, otherwise the per-session rotation in `~/Library/Application Support/vox/session-voices.json`. Work-lane roles use the [voice catalog](crates/vox-core/src/voice_catalog.rs).
 
 Host wiring is separate. `vox install` writes absolute paths. `vox install` (the `--repair` flag is accepted for compatibility; every install is an idempotent repair) rewrites owned files and leaves a file alone when its digest no longer matches the install manifest.
 
@@ -106,13 +109,28 @@ After a Homebrew upgrade, `vox doctor` tells you to run `vox init --repair` when
 
 Limit a repair to one host with `--claude`, `--codex`, `--grok`, or `--gemini`. When MCP already works, call `install` with `{ "hosts": ["claude"], "repair": true }`.
 
+## Permission relay
+
+Claude Code can forward tool approval requests to vox. This optional feature is off by default. To enable it, set `"permissionRelay": true` in `~/.vox/config.json` and start Claude Code with `claude --dangerously-load-development-channels server:vox`. Use this only if you trust the installed vox server to receive tool details and relay your decisions.
+
+Run `vox allow` or `vox deny` to see the pending request. Check the tool and input before confirming. If multiple requests are pending, select one with `vox allow <id>` or `vox deny <id>`. The original Claude Code dialog stays open and the first response wins.
+
+## Agent tools
+
+- `status` returns the effective mode, mute state, service connection, runtime readiness, and a suggested recovery step. An optional `session` includes per-chat mute information.
+- `replay` requires `session`. Set `count` from 1 to 10 (default 1) to queue previously played companion briefings from that conversation.
+- `install` requires a nonempty `hosts` array. Check `hostActions` for each agent and `nextStep` for runtime setup.
+- `speak` returns JSON and structured content. `queued` confirms queue admission, `submitted` indicates an older daemon acknowledged the request, and `skipped` includes a `reasonCode`. Playback happens after admission.
+
+The stdio server supports MCP 2026-07-28 discovery and legacy initialization. Reconnect clients after updating. Claude permission relay uses legacy initialization.
+
 ## Agent rules (all hosts)
 
 - Spoken text is the agent’s job. At the end of each user-visible turn, speak once: **what changed**, then the one **next action** or wait.
 - After writing, changing, or analyzing code, the next action names what you must verify yourself (behavior change, deletion, security or data path, an assumption, how to check or undo), so you keep code ownership and cognitive debt stays low. Trivial changes and subagents skip this.
 - **Silence only** if nothing new and no next action. No file lists or checklists.
 - Only `text` is required (≤ 800 chars). Optional:
-  - `voice`: Qwen3-TTS speakers (`sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu`) or legacy aliases `F1`–`M5`; on `lane=companion` the server uses `companionVoice` if set, else one rotating voice per `session`, so omit it; work lane uses the voice you pass
+  - `voice`: Qwen3-TTS speakers (`sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu`) or legacy aliases `F1`–`M5`; on `lane=companion` the server uses `companionVoice` if set, else one rotating voice per `session` (without a session, the requested voice or `F1`), so omit it; work lane uses the voice you pass
   - `emotion`: 10 values (`neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`) — mapped to expressive natural-language Qwen3-TTS `instruct`, inter-sentence pauses, and subtle volume shaping
   - `tone`: companion lane only, up to 200 characters of natural-language delivery guidance such as `"calm and reassuring"`, combined with `emotion`, `speed`, and `nightWhisper`
   - `speed`: 0.7–2.0 (default `0.93`) — pacing cue in `instruct`, also passed to the model's `speed` argument

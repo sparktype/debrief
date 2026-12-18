@@ -63,7 +63,7 @@
 
 ## [0.9.0] - 2026-12-16
 
-`brew install sparktype/tap/vox`로 설치한 뒤 `vox init`과 `vox install`을 실행합니다. 기존 사용자는 [기존 설치에서 vox로 옮기기](README.md#기존-설치에서-vox로-옮기기)를 따릅니다. 첫 `vox init`은 수 분이 걸리고 디스크 여유 공간 약 6GB가 필요합니다.
+`brew install sparktype/tap/vox`로 설치한 뒤 `vox init`과 `vox install`을 실행합니다. 기존 사용자는 [기존 설치에서 vox로 옮기기](README.md#migrate-from-debrief)를 따릅니다. 첫 `vox init`은 수 분이 걸리고 디스크 여유 공간 약 6GB가 필요합니다.
 
 ### 추가
 - 영어 듣기 모드(`vox english on`)에서 MOSS-TTS-Nano의 여성 음성 Bella를 48 kHz 스테레오로 합성합니다. 출력 장치가 모노면 두 채널을 합칩니다. `vox init`으로 Nano를 준비할 때까지 Qwen을 사용합니다.
