@@ -1463,7 +1463,9 @@ mod tests {
     #[test]
     fn scoped_replay_is_distinct_from_global_replay_on_the_wire() {
         assert_eq!(
-            UnixSocketServer::decode_inbound(br#"{"control":"replaySession","session":"s","count":2}"#),
+            UnixSocketServer::decode_inbound(
+                br#"{"control":"replaySession","session":"s","count":2}"#
+            ),
             Some(Inbound::Control(Control::ReplaySession {
                 session: "s".into(),
                 count: 2
