@@ -1,9 +1,9 @@
 // 발화 요청 수신→큐→합성→재생을 묶는 상주 데몬 루프
 use crate::audio_player::AudioPlaying;
 use crate::configuration::{VoxConfiguration, VoxMode};
-use crate::daemon_control::{Control, Inbound};
+use crate::daemon_control::{Control, DaemonReply, Inbound};
 use crate::latency_log::{LatencyEntry, LatencyLog};
-use crate::mode_policy::ModePolicy;
+use crate::mode_policy::{ModePolicy, SpeechSuppression};
 use crate::pronunciation::Pronunciation;
 use crate::speech_emotion::{EmotionProsody, SpeechEmotion};
 use crate::speech_lane::SpeechLane;
@@ -23,6 +23,13 @@ pub enum VoxDaemonError {
 
 pub trait SpeechRequestSource: Send + Sync {
     fn accept(&self) -> Result<Inbound, UnixSocketError>;
+    fn dispatch(
+        &self,
+        handler: &mut dyn FnMut(Inbound) -> DaemonReply,
+    ) -> Result<(), UnixSocketError> {
+        handler(self.accept()?);
+        Ok(())
+    }
     fn close(&self);
 }
 
@@ -112,11 +119,19 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
             if self.state.lock().unwrap().shutting_down {
                 break;
             }
-            match source.accept() {
-                Ok(Inbound::Speech(request)) => {
-                    self.submit(request);
+            match source.dispatch(&mut |inbound| match inbound {
+                Inbound::Speech(request) | Inbound::SpeechWithResult(request) => {
+                    self.submit_with_result(request)
                 }
-                Ok(Inbound::Control(control)) => self.control(control),
+                Inbound::Control(Control::ReplaySession { session, count }) => {
+                    self.replay(count, Some(&session))
+                }
+                Inbound::Control(control) => {
+                    self.control(control);
+                    DaemonReply::Received
+                }
+            }) {
+                Ok(()) => {}
                 Err(error) => {
                     if self.state.lock().unwrap().shutting_down {
                         break;
@@ -135,18 +150,29 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
     }
 
     pub fn submit(&self, request: SpeechRequest) -> Option<QueueDecision> {
+        match self.submit_with_result(request) {
+            DaemonReply::Queued => Some(QueueDecision::Accepted),
+            DaemonReply::Duplicate => Some(QueueDecision::RejectedDuplicate),
+            DaemonReply::QueueFull => Some(QueueDecision::RejectedCapacity),
+            _ => None,
+        }
+    }
+
+    fn submit_with_result(&self, request: SpeechRequest) -> DaemonReply {
         {
             let state = self.state.lock().unwrap();
             if state.shutting_down {
-                return None;
+                return DaemonReply::Suppressed(SpeechSuppression::DaemonStopping);
             }
         }
         // 텍스트도 효과음도 없는 요청은 재생할 것이 없다.
         if request.envelope.text.is_empty() && request.cue.is_none() {
-            return None;
+            return DaemonReply::Suppressed(SpeechSuppression::Invalid);
         }
         let configuration = (self.configuration)();
-        ModePolicy::admit_request(&request, &configuration)?;
+        if let Err(reason) = ModePolicy::admit_request_with_reason(&request, &configuration) {
+            return DaemonReply::Suppressed(reason);
+        }
 
         self.queue.set_english(configuration.english);
         let incoming_is_main = request.is_main();
@@ -187,7 +213,11 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                 }
             }
         }
-        Some(decision)
+        match decision {
+            QueueDecision::Accepted => DaemonReply::Queued,
+            QueueDecision::RejectedDuplicate => DaemonReply::Duplicate,
+            QueueDecision::RejectedCapacity => DaemonReply::QueueFull,
+        }
     }
 
     pub fn control(&self, control: Control) {
@@ -221,19 +251,51 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> VoxDaemon<B, A> {
                 }
             }
             Control::Replay(count) => {
-                let items: Vec<SpeechRequest> = {
-                    let history = self.history.lock().unwrap();
-                    let skip = history.len().saturating_sub(count as usize);
-                    history.iter().skip(skip).cloned().collect()
-                };
-                for item in items {
-                    if self.queue.enqueue_replay(item) == QueueDecision::Accepted {
-                        let mut state = self.state.lock().unwrap();
-                        self.ensure_worker(&mut state);
-                    }
-                }
+                self.replay(count, None);
+            }
+            Control::ReplaySession { session, count } => {
+                self.replay(count, Some(&session));
             }
         }
+    }
+
+    fn replay(&self, count: u8, session: Option<&str>) -> DaemonReply {
+        if self.state.lock().unwrap().shutting_down {
+            return DaemonReply::Suppressed(SpeechSuppression::DaemonStopping);
+        }
+        let items: Vec<_> = self
+            .history
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .filter(|item| {
+                session.is_none_or(|id| {
+                    item.session.as_deref() == Some(id)
+                        && item.lane == SpeechLane::Companion
+                        && item.is_main()
+                        && !item.decision
+                })
+            })
+            .take(count.min(Control::MAXIMUM_REPLAY) as usize)
+            .cloned()
+            .collect();
+        if let (Some(_), Some(item)) = (session, items.first()) {
+            if let Err(reason) =
+                ModePolicy::admit_request_with_reason(item, &(self.configuration)())
+            {
+                return DaemonReply::Suppressed(reason);
+            }
+        }
+        let mut queued = 0;
+        for item in items.into_iter().rev() {
+            if self.queue.enqueue_replay(item) == QueueDecision::Accepted {
+                queued += 1;
+                let mut state = self.state.lock().unwrap();
+                self.ensure_worker(&mut state);
+            }
+        }
+        DaemonReply::Replayed(queued)
     }
 
     fn stop_active(&self) {
@@ -1924,6 +1986,93 @@ mod tests {
         daemon.audio.wait_until_count(2);
         assert_eq!(daemon.audio.markers(), vec![4, 4]);
         daemon.shutdown();
+    }
+
+    #[test]
+    fn scoped_replay_queues_only_that_sessions_companion_briefings() {
+        let daemon = VoxDaemon::new(
+            None,
+            SpeechQueue::new(8, Duration::ZERO),
+            RecordingBackend::new(None),
+            RecordingAudio::new(None),
+            VoxConfiguration::default,
+            None,
+        );
+        let mut history = daemon.history.lock().unwrap();
+        for (text, id, lane) in [
+            ("a", "codex", SpeechLane::Companion),
+            ("bb", "claude", SpeechLane::Companion),
+            ("ccc", "codex", SpeechLane::Companion),
+            ("dddd", "codex", SpeechLane::Work),
+        ] {
+            history.push_back(SpeechRequest {
+                session: Some(id.to_owned()),
+                lane,
+                ..request(SpeechPriority::Main, text, 0.5)
+            });
+        }
+        drop(history);
+        assert_eq!(daemon.replay(1, Some("other")), DaemonReply::Replayed(0));
+        assert_eq!(daemon.replay(10, Some("codex")), DaemonReply::Replayed(2));
+        daemon.audio.wait_until_count(2);
+        assert_eq!(daemon.audio.markers(), vec![1, 3]);
+        assert_eq!(daemon.history_texts(), vec!["a", "bb", "ccc", "dddd"]);
+        daemon.shutdown();
+    }
+
+    #[test]
+    fn socket_reports_actual_queue_and_mute_decisions() {
+        use crate::mcp_speak_tool::SpeechSink;
+        use crate::unix_socket::{UnixSocketClient, UnixSocketServer};
+        let directory = tempfile::Builder::new()
+            .prefix("vx")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let socket = directory.path().join("vox.sock");
+        let server = Box::new(UnixSocketServer::new(socket.clone()).unwrap());
+        let daemon = Arc::new(VoxDaemon::new(
+            Some(server),
+            SpeechQueue::new(1, Duration::from_secs(60)),
+            RecordingBackend::new(None),
+            RecordingAudio::new(Some(5)),
+            || VoxConfiguration {
+                muted_sessions: ["muted".to_owned()].into(),
+                ..Default::default()
+            },
+            None,
+        ));
+        let running = Arc::clone(&daemon);
+        let worker = std::thread::spawn(move || running.run());
+        let client = UnixSocketClient::new(socket);
+        let speech = |text| request(SpeechPriority::Main, text, 0.5);
+        assert_eq!(
+            SpeechSink::submit(&client, speech("first")),
+            Ok(DaemonReply::Queued)
+        );
+        daemon.audio.wait_until_started(5);
+        assert_eq!(
+            SpeechSink::submit(&client, speech("second")),
+            Ok(DaemonReply::Queued)
+        );
+        assert_eq!(
+            SpeechSink::submit(&client, speech("second")),
+            Ok(DaemonReply::Duplicate)
+        );
+        assert_eq!(
+            SpeechSink::submit(&client, speech("third")),
+            Ok(DaemonReply::QueueFull)
+        );
+        let muted = SpeechRequest {
+            session: Some("muted".to_owned()),
+            ..speech("muted")
+        };
+        assert_eq!(
+            SpeechSink::submit(&client, muted),
+            Ok(DaemonReply::Suppressed(SpeechSuppression::SessionMuted))
+        );
+        assert_eq!(client.replay("other", 1), Ok(DaemonReply::Replayed(0)));
+        daemon.shutdown();
+        assert_eq!(worker.join().unwrap(), Ok(()));
     }
 
     #[test]

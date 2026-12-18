@@ -50,7 +50,7 @@ pub use codex_paths::CodexPaths;
 pub use configuration::{
     ConfigurationCommandError, ConfigurationCommands, VoxConfiguration, VoxMode,
 };
-pub use daemon_control::{Control, Inbound};
+pub use daemon_control::{Control, DaemonReply, Inbound};
 pub use diagnostics::{
     CurrentError, DaemonProcessState, DiagnosticFinding, Diagnostics, StatusSnapshot,
 };
@@ -79,7 +79,7 @@ pub use mcp_speak_tool::{
     CommandError, McpSpeakArguments, McpSpeakTool, McpToolCallResult, SpeechSink,
 };
 pub use mcp_toml_config::McpTomlConfig;
-pub use mode_policy::ModePolicy;
+pub use mode_policy::{ModePolicy, SpeechSuppression};
 pub use paths::{current_executable_url, executable_url_for, VoxPaths, HOMEBREW_EXECUTABLE};
 pub use permission_relay::{PendingPermission, PermissionRelay, PermissionRelayError};
 pub use resident_service::{

@@ -319,12 +319,16 @@ tool_timeout_sec = 120
 | `volume` | 아니오 | 0.0–1.0 (기본 `0.85`) |
 | `priority` | 아니오 | `main` (기본) 또는 `subagent` |
 | `lane` | 아니오 | `companion` (기본, 관찰) 또는 `work` (사실) |
-| `session` | 아니오 | 호스트 세션 아이디. 같으면 도우미 목소리가 유지됩니다. 없으면 이 MCP 프로세스가 받은 목소리를 씁니다 |
+| `session` | 아니오 | 훅이 제공한 호스트 세션 ID. 세션별 음소거, 목소리 순환, 다시 듣기에 필요합니다 |
 | `intent` | 아니오 | `decision`만 허용. 사용자가 결정·승인해야 작업이 이어질 때. 효과음과 함께 quiet·night·도우미 꺼짐에서도 들리고, 음소거만 막습니다. main에서만 적용됩니다 |
 
 데몬 소켓이 응답하지 않으면 Claude·Codex의 SessionStart·UserPromptSubmit과 Grok의 SessionStart가 화면에 `vox restart` 안내(`systemMessage`)를 세션당 10분에 한 번 띄웁니다. Grok은 그 안내를 UserPromptSubmit·StopFailure·압축·SessionEnd에 남기지 않습니다. 음소거 중이거나 데몬에 전하지 못한 훅 알림(권한 요청·입력 대기·실패 등)은 Claude Code가 터미널 데스크톱 알림(`terminalSequence`, Ghostty·Warp는 OSC 777, 그 밖은 OSC 9)으로 대신 띄웁니다.
 
-성공 응답은 `{"ok":true,"mode":"<유효 모드>"}`이고 음소거면 `"muted":true`가 붙습니다. 마이크나 방해금지 때문에 모드가 올라갔을 때만 `"reason"`이 붙습니다. Claude·Codex 시작 계열 context에는 모드 지침(focus 한 문장, quiet 짧게 또는 침묵, night 결정 대기만, 음소거면 호출 생략)이 붙고, quiet가 올라간 이유에 따라 `(mic)`, `(dnd)`, `(dnd, mic)`가 붙습니다. Grok 훅은 이 문단을 넣지 않습니다. 같은 계약은 스킬과 `speak` 응답이 맡습니다.
+`speak`는 `status`와 유효 `mode`를 텍스트 JSON과 `structuredContent`로 돌려줍니다. `queued`는 데몬 대기열 수락, `submitted`는 구버전 데몬의 접수 확인입니다. 재생은 이후에 진행됩니다. `skipped`에는 음소거·대기열 제한·중복 등 `reasonCode`가 붙고, 음소거 상태면 `muted: true`도 반환합니다. 마이크나 방해금지로 모드가 올라갔을 때는 `reason`을 반환합니다. Claude·Codex 시작 계열 훅도 유효 모드 지침을 전달합니다.
+
+발화가 들리지 않으면 대화에서 Vox 상태를 물어볼 수 있습니다. MCP `status`는 음소거, 도우미 음성, 유효 모드, 소켓과 런타임 준비 상태, 필요한 다음 조치를 소리 없이 반환합니다. 세션 ID를 넣으면 그 대화의 음소거도 확인합니다. MCP 연결이 끊겼을 때는 터미널에서 `vox doctor`를 실행합니다.
+
+현재 대화의 브리핑을 다시 듣고 싶다고 요청하면 MCP `replay`가 해당 세션에서 재생한 도우미 브리핑을 최근 1~10개 찾아 대기열에 넣습니다. 대화 훅의 `session`이 필요하며 `count` 기본값은 1입니다. 터미널의 `vox replay`는 전체 기록을 대상으로 합니다.
 
 설치가 성공하면 “설치가 끝났습니다. 이제 에이전트가 말하면 들려 드립니다.”를 한 번 말합니다(작업 레인, 완료음). 데몬이나 스피커가 없어도 설치는 성공이고, `vox doctor`에 `install/chime_unavailable`이 남습니다. 음성 런타임이 아직 준비되지 않았으면 말하지 않고 “다음으로 `vox init`을 실행해 주세요.”를 출력합니다. `vox speak` 명령은 없습니다.
 
@@ -336,14 +340,18 @@ tool_timeout_sec = 120
 | --- | --- | --- | --- | --- |
 | `speak` | `mcp__vox__speak` | `vox__speak` | `speak` (서버 `vox`) | `mcp_vox_speak` |
 | `install` | `mcp__vox__install` | `vox__install` | `install` (서버 `vox`) | `mcp_vox_install` |
+| `status` | `mcp__vox__status` | `vox__status` | `status` (서버 `vox`) | `mcp_vox_status` |
+| `replay` | `mcp__vox__replay` | `vox__replay` | `replay` (서버 `vox`) | `mcp_vox_replay` |
 
 Grok은 필요하면 `search_tool` 다음 `use_tool`입니다.
 
-`install` 인자 `hosts`는 `codex`, `claude`, `grok`, `gemini` 배열이고 생략하면 기본 호스트 전체입니다. `repair` 기본값은 `true`입니다. `install`은 모델을 받지 않으므로(런타임·모델은 셸 `vox init`) 시간 제한 걱정은 배선 복구 정도입니다.
+MCP `install`에는 복구할 호스트만 담은 `hosts` 배열(`codex`, `claude`, `grok`, `gemini`)이 필요합니다. 결과의 `hostActions`는 재시작, Codex 훅 검토, Grok 도구 갱신을 호스트별로 알려줍니다. 런타임을 준비해야 하면 `nextStep`으로 `vox init`을 안내합니다.
+
+Vox는 stdio MCP `2026-07-28`의 `server/discover`와 기존 `initialize` 연결을 지원합니다. Claude 채널 권한 중계(`permissionRelay`)를 켠 경우에는 중계 기능을 제공하는 기존 연결을 사용합니다. 변경 후 MCP 클라이언트를 다시 연결해 주세요.
 
 역할별 기본 목소리는 reviewer `M2`, planner `M1`, builder `M4`, tester `F2`, explorer `F3`, optimizer `M3`, guardian `M5`, ops `F4`, specialist `F5`, 그 외 `F1`이며 각 별칭은 대응하는 Qwen3-TTS 화자로 매핑됩니다. Qwen3-TTS 화자 이름(`sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu`)을 직접 지정할 수도 있습니다.
 
-도우미 목소리는 세션마다 순환합니다. 같은 세션 아이디는 같은 목소리를 유지합니다. `speak`의 `session`에 호스트 세션 아이디를 넘기면 그 목소리로 재생합니다. 아이디가 없으면 그 MCP 프로세스가 받은 목소리로 재생합니다. 작업 레인은 역할표를 그대로 씁니다.
+도우미 목소리는 세션마다 순환합니다. 같은 세션 ID는 같은 목소리를 유지합니다. 세션 ID가 없는 발화는 요청에 지정된 목소리 또는 기본 목소리(`F1`)로 재생하며, 고정 도우미 음성이 설정돼 있으면 그 음성을 사용합니다. 작업 레인은 역할표를 그대로 씁니다.
 
 ## 디스크
 

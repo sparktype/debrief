@@ -1,13 +1,22 @@
-// MCP stdio JSON-RPC 서버 (speak + install 도구)
-use crate::mcp_speak_tool::{BriefingPhase, McpToolCallResult};
+// MCP stdio JSON-RPC 서버
+use crate::daemon_control::{Control, DaemonReply};
+use crate::mcp_speak_tool::{BriefingPhase, McpSpeakTool, McpToolCallResult};
+use crate::mode_policy::SpeechSuppression;
 use crate::speech_request::SpeechPriority;
 use crate::vox_version::VoxVersion;
 use serde_json::{json, Value};
+
+const MODERN_VERSION: &str = "2026-07-28";
+const LEGACY_VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2024-11-05"];
+const PROTOCOL_VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum McpTool {
     Speak,
     Install,
+    Status,
+    Replay,
 }
 
 impl McpTool {
@@ -15,6 +24,8 @@ impl McpTool {
         match name {
             "speak" => Some(McpTool::Speak),
             "install" => Some(McpTool::Install),
+            "status" => Some(McpTool::Status),
+            "replay" => Some(McpTool::Replay),
             _ => None,
         }
     }
@@ -23,6 +34,8 @@ impl McpTool {
         match self {
             McpTool::Speak => "speak",
             McpTool::Install => "install",
+            McpTool::Status => "status",
+            McpTool::Replay => "replay",
         }
     }
 }
@@ -35,57 +48,126 @@ impl McpJsonRpc {
         request: &Value,
         call_tool: impl Fn(&str, &serde_json::Map<String, Value>) -> McpToolCallResult,
     ) -> Option<Value> {
-        Self::handle_typed(request, |tool, args| call_tool(tool.as_str(), args))
+        Self::handle_typed(request, false, false, |tool, args| {
+            call_tool(tool.as_str(), args)
+        })
     }
 
     fn handle_typed(
         request: &Value,
+        permission_relay: bool,
+        require_metadata: bool,
         call_tool: impl Fn(McpTool, &serde_json::Map<String, Value>) -> McpToolCallResult,
     ) -> Option<Value> {
         let Value::Object(request) = request else {
             return Some(Self::error_response(None, -32600, "Invalid Request"));
         };
-        let method = request.get("method").and_then(|v| v.as_str());
         let id = request.get("id").cloned();
-
-        // 알림(id 없음)은 응답 본문이 없다.
+        let valid_id = id
+            .as_ref()
+            .filter(|id| id.is_string() || id.is_i64() || id.is_u64());
+        let method = request.get("method").and_then(Value::as_str);
+        if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+            || method.is_none()
+            || (id.is_some() && valid_id.is_none())
+        {
+            return Some(Self::error_response(
+                valid_id.cloned(),
+                -32600,
+                "Invalid Request",
+            ));
+        }
+        // 알림(id 없음)은 응답하거나 도구를 실행하지 않는다.
         let id = id?;
-
-        let Some(method) = method else {
-            return Some(Self::error_response(Some(id), -32600, "Invalid Request"));
+        let method = method.unwrap();
+        let invalid_params = || {
+            Some(Self::error_response(
+                Some(id.clone()),
+                -32602,
+                "Invalid params",
+            ))
         };
+        let empty = serde_json::Map::new();
+        let params = match request.get("params") {
+            None => &empty,
+            Some(Value::Object(params)) => params,
+            _ => return invalid_params(),
+        };
+        let meta = params.get("_meta").and_then(Value::as_object);
+        let declares_version = meta.is_some_and(|meta| meta.contains_key(PROTOCOL_VERSION_KEY));
+        let modern = method == "server/discover"
+            || declares_version
+            || (require_metadata && !matches!(method, "initialize" | "ping"));
+        if modern {
+            if permission_relay && method == "server/discover" {
+                return Some(Self::error_response(
+                    Some(id),
+                    -32601,
+                    "Claude channel relay uses initialize",
+                ));
+            }
+            let Some(meta) = meta else {
+                return invalid_params();
+            };
+            let Some(version) = meta.get(PROTOCOL_VERSION_KEY).and_then(Value::as_str) else {
+                return invalid_params();
+            };
+            if !meta
+                .get(CLIENT_CAPABILITIES_KEY)
+                .is_some_and(Value::is_object)
+            {
+                return invalid_params();
+            }
+            if version != MODERN_VERSION || permission_relay {
+                let supported = if permission_relay {
+                    LEGACY_VERSIONS.to_vec()
+                } else {
+                    Self::supported_versions()
+                };
+                let mut error =
+                    Self::error_response(Some(id), -32022, "Unsupported protocol version");
+                error["error"]["data"] = json!({"supported": supported, "requested": version});
+                return Some(error);
+            }
+        }
 
-        match method {
-            "initialize" => {
-                let default_params = serde_json::Map::new();
-                let params = request
-                    .get("params")
-                    .and_then(|v| v.as_object())
-                    .unwrap_or(&default_params);
-                let protocol_version = params
-                    .get("protocolVersion")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("2024-11-05");
+        let mut response = match method {
+            "server/discover" => Some(Self::success_response(
+                Some(id),
+                json!({
+                    "supportedVersions": Self::supported_versions(),
+                    "capabilities": {"tools": {}},
+                }),
+            )),
+            "initialize" if !modern => {
+                let Some(requested) = params.get("protocolVersion").and_then(Value::as_str) else {
+                    return invalid_params();
+                };
+                let protocol_version = if LEGACY_VERSIONS.contains(&requested) {
+                    requested
+                } else {
+                    LEGACY_VERSIONS[0]
+                };
+                let capabilities = if permission_relay {
+                    json!({"tools": {}, "experimental": {"claude/channel": {}, "claude/channel/permission": {}}})
+                } else {
+                    json!({"tools": {}})
+                };
                 Some(Self::success_response(
                     Some(id),
                     json!({
                         "protocolVersion": protocol_version,
-                        "capabilities": {"tools": {}},
-                        "serverInfo": {"name": "vox", "version": VoxVersion::CURRENT},
+                        "capabilities": capabilities,
+                        "serverInfo": Self::server_info(),
                     }),
                 ))
             }
-            "notifications/initialized" => None,
             "tools/list" => Some(Self::success_response(
                 Some(id),
-                json!({"tools": [Self::speak_tool_definition(), Self::install_tool_definition()]}),
+                json!({"tools": [Self::speak_tool_definition(), Self::install_tool_definition(),
+                                  Self::status_tool_definition(), Self::replay_tool_definition()]}),
             )),
             "tools/call" => {
-                let empty = serde_json::Map::new();
-                let params = request
-                    .get("params")
-                    .and_then(|v| v.as_object())
-                    .unwrap_or(&empty);
                 let name = params.get("name").and_then(|v| v.as_str());
                 let Some(tool) = name.and_then(McpTool::from_name) else {
                     return Some(Self::error_response(
@@ -94,19 +176,20 @@ impl McpJsonRpc {
                         &format!("Invalid params: unknown tool {}", name.unwrap_or("(nil)")),
                     ));
                 };
-                let arguments = params
-                    .get("arguments")
-                    .and_then(|v| v.as_object())
-                    .cloned()
-                    .unwrap_or_default();
-                let tool_result = call_tool(tool, &arguments);
-                Some(Self::success_response(
-                    Some(id),
-                    json!({
-                        "content": [{"type": "text", "text": tool_result.message}],
-                        "isError": tool_result.is_error,
-                    }),
-                ))
+                let arguments = match params.get("arguments") {
+                    None => &empty,
+                    Some(Value::Object(arguments)) => arguments,
+                    _ => return invalid_params(),
+                };
+                let tool_result = call_tool(tool, arguments);
+                let mut result = json!({
+                    "content": [{"type": "text", "text": tool_result.message}],
+                    "isError": tool_result.is_error,
+                });
+                if let Ok(Value::Object(payload)) = serde_json::from_str(&tool_result.message) {
+                    result["structuredContent"] = Value::Object(payload);
+                }
+                Some(Self::success_response(Some(id), result))
             }
             "ping" => Some(Self::success_response(Some(id), json!({}))),
             other => Some(Self::error_response(
@@ -114,12 +197,33 @@ impl McpJsonRpc {
                 -32601,
                 &format!("Method not found: {other}"),
             )),
+        }?;
+        if modern && response.get("result").is_some() {
+            let result = &mut response["result"];
+            result["resultType"] = json!("complete");
+            result["_meta"]["io.modelcontextprotocol/serverInfo"] = Self::server_info();
+            if matches!(method, "server/discover" | "tools/list") {
+                result["ttlMs"] = json!(0);
+                result["cacheScope"] = json!("private");
+            }
         }
+        Some(response)
+    }
+
+    fn server_info() -> Value {
+        json!({"name": "vox", "version": VoxVersion::CURRENT})
+    }
+
+    fn supported_versions() -> Vec<&'static str> {
+        std::iter::once(MODERN_VERSION)
+            .chain(LEGACY_VERSIONS.iter().copied())
+            .collect()
     }
 
     fn speak_tool_definition() -> Value {
         json!({
             "name": "speak",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
             "description":
                 "At the end of each user-visible turn, speak once: two short sentences — what changed, then the one next action. \
         Follow the hook's style and English instructions. Use optional start, progress or resume phases only when prompted. The agent writes the line. After code work, the next action names what the user must verify to keep code ownership. \
@@ -165,7 +269,7 @@ impl McpJsonRpc {
                     },
                     "session": {
                         "type": "string",
-                        "description": "Host session id. Companion voice rotates across F1–M5 and stays on this id. Omit to use this MCP process.",
+                        "description": "Use the host session id provided by the Vox hook for the session voice, mute, and replay history.",
                     },
                     "intent": {
                         "type": "string",
@@ -175,31 +279,95 @@ impl McpJsonRpc {
                 },
                 "required": ["text"],
             },
+            "outputSchema": {
+                "type": "object", "required": ["ok", "status"],
+                "properties": {
+                    "ok": {"type": "boolean"},
+                    "status": {"enum": ["queued", "submitted", "skipped", "failed"]},
+                    "reasonCode": {"type": "string"}, "mode": {"type": "string"},
+                    "muted": {"type": "boolean"}, "skipped": {"type": "boolean"},
+                    "reason": {"type": "string"}, "message": {"type": "string"},
+                },
+            },
         })
     }
 
     fn install_tool_definition() -> Value {
         json!({
             "name": "install",
+            "annotations": {"readOnlyHint": false, "destructiveHint": true, "openWorldHint": false},
             "description":
                 "Install or repair the vox daemon (MCP registration, start-family hooks, skills, LaunchAgent). \
         On Claude Code this may appear as mcp__vox__install; on Grok as vox__install (search_tool / use_tool). \
-        Prefer repair=true for fixes. First-time model download can be slow — use shell install if the tool times out. \
-        After install: Claude restart; Grok run /mcps to refresh tools.",
+        Specify only the hosts the user wants to repair. Use status for diagnosis. Follow the returned hostActions and nextStep.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "hosts": {
                         "type": "array",
-                        "description": "Hosts to wire: codex, claude, grok, gemini. Omit for codex, claude, and grok.",
+                        "description": "Explicit hosts to install or repair.",
+                        "minItems": 1,
                         "items": {"type": "string", "enum": ["codex", "claude", "grok", "gemini"]},
                     },
                     "repair": {
                         "type": "boolean",
-                        "description": "Reinstall owned files and re-verify model (default true).",
+                        "description": "Compatibility flag (default true).",
                     },
                 },
-                "required": [],
+                "required": ["hosts"],
+            },
+            "outputSchema": {
+                "type": "object", "required": ["ok", "hosts", "hostActions"],
+                "properties": {
+                    "ok": {"type": "boolean"}, "hosts": {"type": "array", "items": {"type": "string"}},
+                    "hostActions": {"type": "object", "additionalProperties": {"type": "string"}},
+                    "repair": {"type": "boolean"}, "codexReviewRequired": {"type": "boolean"},
+                    "preserved": {"type": "array", "items": {"type": "string"}},
+                    "nextStep": {"type": "string"},
+                },
+            },
+        })
+    }
+
+    fn status_tool_definition() -> Value {
+        json!({
+            "name": "status",
+            "description": "Check why Vox is quiet without playing audio. Use the session id supplied by the Vox hook to check that session's mute state.",
+            "annotations": {"readOnlyHint": true, "destructiveHint": false, "openWorldHint": false},
+            "inputSchema": {"type": "object", "properties": {"session": {"type": "string", "minLength": 1}}},
+            "outputSchema": {
+                "type": "object",
+                "required": ["ok", "muted", "mode", "companionEnabled", "daemonRunning", "socketReachable", "runtimeReady"],
+                "properties": {
+                    "ok": {"type": "boolean"}, "muted": {"type": "boolean"},
+                    "sessionMuted": {"type": "boolean"}, "mode": {"type": "string"},
+                    "companionEnabled": {"type": "boolean"}, "daemonRunning": {"type": "boolean"},
+                    "socketReachable": {"type": "boolean"}, "runtimeReady": {"type": "boolean"},
+                    "reason": {"type": "string"}, "lastErrorCode": {"type": "string"},
+                    "nextStep": {"type": "string"},
+                },
+            },
+        })
+    }
+
+    fn replay_tool_definition() -> Value {
+        json!({
+            "name": "replay",
+            "description": "Replay recent companion briefings from the current conversation only when the user asks. Use the session id supplied by the Vox hook.",
+            "annotations": {"readOnlyHint": false, "destructiveHint": false, "openWorldHint": false},
+            "inputSchema": {
+                "type": "object", "required": ["session"],
+                "properties": {
+                    "session": {"type": "string", "minLength": 1},
+                    "count": {"type": "integer", "minimum": 1, "maximum": Control::MAXIMUM_REPLAY, "default": 1},
+                },
+            },
+            "outputSchema": {
+                "type": "object", "required": ["ok", "status", "queued"],
+                "properties": {
+                    "ok": {"type": "boolean"}, "status": {"enum": ["queued", "empty", "skipped"]},
+                    "queued": {"type": "integer"}, "reasonCode": {"type": "string"},
+                },
             },
         })
     }
@@ -291,8 +459,7 @@ impl<R: std::io::Read> FrameReader<R> {
             return None;
         }
         self.skip_leading_whitespace();
-        let first = *self.buffer.first()?;
-        if first != b'{' && first != b'[' {
+        if self.buffer.is_empty() || self.starts_framed_header() {
             self.buffer.clear();
             return None;
         }
@@ -323,9 +490,11 @@ impl<R: std::io::Read> FrameReader<R> {
             }
 
             self.skip_leading_whitespace();
-            let first = *self.buffer.first()?;
+            if self.buffer.is_empty() {
+                return None;
+            }
 
-            if first == b'{' || first == b'[' {
+            if !self.starts_framed_header() {
                 if let Some(nl) = self.buffer.iter().position(|&b| b == b'\n') {
                     let body_end = if nl > 0 && self.buffer[nl - 1] == b'\r' {
                         nl - 1
@@ -400,6 +569,15 @@ impl<R: std::io::Read> FrameReader<R> {
         data.windows(4).position(|window| window == pattern)
     }
 
+    fn starts_framed_header(&self) -> bool {
+        [b"Content-Length:".as_slice(), b"Content-Type:"]
+            .iter()
+            .any(|prefix| {
+                let len = self.buffer.len().min(prefix.len());
+                self.buffer[..len].eq_ignore_ascii_case(&prefix[..len])
+            })
+    }
+
     fn content_length_from(header_data: &[u8]) -> Option<i64> {
         let header = std::str::from_utf8(header_data).ok()?;
         for line in header.lines() {
@@ -438,7 +616,12 @@ pub fn write_frame<W: std::io::Write>(output: &mut W, value: &Value, format: Mcp
     let _ = output.flush();
 }
 
-/// 호스트가 spawn하는 stdio MCP 서버; 도구: speak + install.
+struct McpConnection {
+    legacy_initialized: bool,
+    permission_relay: bool,
+}
+
+/// 호스트가 spawn하는 stdio MCP 서버.
 pub struct McpServer<
     Sink: crate::mcp_speak_tool::SpeechSink,
     Runner: crate::mcp_install_tool::McpInstallRunning,
@@ -464,8 +647,7 @@ where
         }
     }
 
-    /// 도우미 레인은 로테이션된 보이스를 쓴다. 명시적 세션 id가 우선하고, 없으면 이 프로세스가
-    /// 보이스 하나를 유지한다.
+    /// 훅이 전달한 세션 id로 도우미 음성을 고정한다.
     fn companion_voice(
         arguments: &crate::mcp_speak_tool::McpSpeakArguments,
         configuration: &crate::configuration::VoxConfiguration,
@@ -477,13 +659,10 @@ where
         if let Some(voice) = configuration.fixed_companion_voice() {
             return Some(voice);
         }
-        let key = arguments
-            .session
-            .clone()
-            .unwrap_or_else(|| format!("mcp:{}", std::process::id()));
+        let key = arguments.session.as_deref()?;
         let store =
             crate::session_voice_rotation::SessionVoiceStore::new(paths.session_voices_url.clone());
-        store.claim(&key).ok()
+        store.claim(key).ok()
     }
 
     fn prepend_session_label(text: &str, label: &str) -> String {
@@ -506,8 +685,7 @@ where
         arguments: &serde_json::Map<String, Value>,
     ) -> McpToolCallResult {
         match tool {
-            McpTool::Speak => match crate::mcp_speak_tool::McpSpeakTool::parse_arguments(arguments)
-            {
+            McpTool::Speak => match McpSpeakTool::parse_arguments(arguments) {
                 Ok(mut parsed) => {
                     // 프로젝트 레이블을 붙이기 전에 원본 텍스트를 먼저 검증한다(빈 텍스트 통과·800자 초과 거부 방지).
                     if crate::speech_envelope::SpeechEnvelope::validate_text(&parsed.text).is_err()
@@ -527,11 +705,12 @@ where
                         let store = crate::session_state::SessionStateStore::new(
                             paths.session_state_url.clone(),
                         );
-                        (store, session.clone(), crate::session_state::now_seconds())
+                        let state = store.load();
+                        (store, session, crate::session_state::now_seconds(), state)
                     });
-                    if let Some((store, session, now)) = &session_state {
+                    if let Some((_, session, now, state)) = &session_state {
                         if effective.session_label {
-                            if let Some(label) = store.load().label_for(session, *now) {
+                            if let Some(label) = state.label_for(session, *now) {
                                 parsed.text = Self::prepend_session_label(&parsed.text, &label);
                             }
                         }
@@ -542,7 +721,7 @@ where
                         if parsed.phase == BriefingPhase::Final {
                             return true;
                         }
-                        let Some((store, session, now)) = &session_state else {
+                        let Some((store, session, now, _)) = &session_state else {
                             return false;
                         };
                         if effective.muted
@@ -575,39 +754,52 @@ where
                             })
                             .unwrap_or(false)
                     };
-                    let mut result = crate::mcp_speak_tool::McpSpeakTool::execute_if(
+                    let result = McpSpeakTool::execute_if(
                         &parsed,
                         &self.sink,
                         &self.diagnostics,
                         companion_voice.as_deref(),
                         admit,
                     );
-                    if parsed.phase != BriefingPhase::Final {
-                        return result;
+                    let reply = match result {
+                        Ok(reply) => reply,
+                        Err(error) => return error,
+                    };
+                    let mut fields = McpSpeakTool::receipt_fields(reply);
+                    fields["mode"] = json!(effective.mode.as_str());
+                    if let Some(restriction) = restriction {
+                        fields["reason"] = json!(restriction.sentence());
                     }
-                    // Grok은 훅으로 모드 문단을 받지 않는다. 유효 모드와, 올라갔다면 이유를 돌려준다.
-                    if !result.is_error {
-                        let mut reply = json!({"ok": true, "mode": effective.mode.as_str()});
-                        let is_muted = effective.muted
-                            || parsed
-                                .session
-                                .as_ref()
-                                .is_some_and(|session| effective.muted_sessions.contains(session));
-                        if is_muted {
-                            reply["muted"] = json!(true);
-                        }
-                        if let Some(restriction) = restriction {
-                            reply["reason"] = json!(restriction.sentence());
-                        }
-                        result.message = reply.to_string();
-                    }
-                    // 서브에이전트 발화는 사용자 브리핑이 아니므로 긴 턴 알림을 막지 않는다.
-                    if let (false, SpeechPriority::Main, Some((store, session, now))) =
-                        (result.is_error, parsed.priority, &session_state)
+                    let session_muted = parsed
+                        .session
+                        .as_ref()
+                        .is_some_and(|session| effective.muted_sessions.contains(session));
+                    if effective.muted
+                        || session_muted
+                        || matches!(
+                            reply,
+                            Some(DaemonReply::Suppressed(
+                                SpeechSuppression::Muted | SpeechSuppression::SessionMuted
+                            ))
+                        )
                     {
-                        let _ = store.update(*now, |states| states.mark_spoken(session));
+                        fields["muted"] = json!(true);
                     }
-                    result
+                    if let (
+                        Some(DaemonReply::Queued),
+                        BriefingPhase::Final,
+                        SpeechPriority::Main,
+                        Some((store, session, now, state)),
+                    ) = (reply, parsed.phase, parsed.priority, &session_state)
+                    {
+                        let active_turn = state.active_turn(session);
+                        let _ = store.update(*now, |states| {
+                            if active_turn.is_some() && states.active_turn(session) == active_turn {
+                                states.mark_spoken(session);
+                            }
+                        });
+                    }
+                    McpToolCallResult::success(fields)
                 }
                 Err(error) => McpToolCallResult {
                     is_error: true,
@@ -615,6 +807,9 @@ where
                 },
             },
             McpTool::Install => {
+                if !arguments.get("hosts").is_some_and(Value::is_array) {
+                    return McpToolCallResult::error("복구할 호스트를 hosts 배열에 지정해 주세요.");
+                }
                 let mut result =
                     match crate::mcp_install_tool::McpInstallTool::parse_arguments_for_home(
                         arguments, &self.home,
@@ -641,9 +836,98 @@ where
                 }
                 result
             }
+            McpTool::Status => self.status(arguments),
+            McpTool::Replay => self.replay(arguments),
         }
     }
 
+    fn status(&self, arguments: &serde_json::Map<String, Value>) -> McpToolCallResult {
+        let session = match McpSpeakTool::optional_session(arguments.get("session")) {
+            Ok(session) => session,
+            Err(_) => return McpToolCallResult::error("올바른 세션 ID를 지정해 주세요."),
+        };
+        let paths = crate::paths::VoxPaths::for_home(&self.home);
+        let snapshot = self.diagnostics.status();
+        let (effective, restriction) =
+            crate::configuration::VoxConfiguration::load_effective_detail(
+                &paths.config_url,
+                &self.home,
+            );
+        let session_muted = session
+            .as_ref()
+            .is_some_and(|id| effective.muted_sessions.contains(id));
+        let mut fields = json!({
+            "ok": true, "muted": effective.muted, "mode": effective.mode.as_str(),
+            "companionEnabled": effective.companion_enabled,
+            "daemonRunning": snapshot.process == crate::diagnostics::DaemonProcessState::Running,
+            "socketReachable": snapshot.socket_reachable, "runtimeReady": snapshot.runtime_healthy,
+        });
+        if session.is_some() {
+            fields["sessionMuted"] = json!(session_muted);
+        }
+        if let Some(restriction) = restriction {
+            fields["reason"] = json!(restriction.sentence());
+        }
+        if let Some(error) = self.diagnostics.current_error() {
+            fields["lastErrorCode"] = json!(format!("{}/{}", error.component, error.code));
+        }
+        if let Some(next_step) = if effective.muted {
+            Some("vox ui".to_owned())
+        } else if session_muted {
+            Some("vox session on".to_owned())
+        } else if !snapshot.runtime_healthy {
+            Some("vox init".to_owned())
+        } else if snapshot.socket_present && !snapshot.socket_reachable {
+            Some("vox restart".to_owned())
+        } else if !snapshot.socket_reachable {
+            let recovery = crate::diagnostics::Diagnostics::operational_recovery(&snapshot);
+            Some(if recovery == "vox install --repair" {
+                "vox doctor".to_owned()
+            } else {
+                recovery
+            })
+        } else if !effective.companion_enabled {
+            Some("vox ui".to_owned())
+        } else {
+            None
+        } {
+            fields["nextStep"] = json!(next_step);
+        }
+        McpToolCallResult::success(fields)
+    }
+
+    fn replay(&self, arguments: &serde_json::Map<String, Value>) -> McpToolCallResult {
+        let Ok(Some(session)) = McpSpeakTool::optional_session(arguments.get("session")) else {
+            return McpToolCallResult::error("다시 들을 대화의 세션 ID를 지정해 주세요.");
+        };
+        let count = match arguments.get("count") {
+            None => 1,
+            Some(value) => match value.as_u64() {
+                Some(count) if (1..=u64::from(Control::MAXIMUM_REPLAY)).contains(&count) => {
+                    count as u8
+                }
+                _ => {
+                    return McpToolCallResult::error(
+                        "다시 들을 브리핑 개수는 1~10으로 지정해 주세요.",
+                    )
+                }
+            },
+        };
+        let result = match self.sink.replay(&session, count) {
+            Ok(DaemonReply::Replayed(count)) => {
+                json!({"ok": true, "status": if count == 0 { "empty" } else { "queued" }, "queued": count})
+            }
+            Ok(DaemonReply::Suppressed(reason)) => {
+                json!({"ok": true, "status": "skipped", "queued": 0, "reasonCode": reason})
+            }
+            _ => {
+                return McpToolCallResult::error(
+                    "다시 듣기를 데몬에 전달하지 못했습니다. vox status로 확인해 주세요.",
+                )
+            }
+        };
+        McpToolCallResult::success(result)
+    }
     pub const PERMISSION_REQUEST: &'static str = "notifications/claude/channel/permission_request";
 
     pub fn permission_relay_enabled(&self) -> bool {
@@ -653,12 +937,26 @@ where
         .permission_relay
     }
 
-    fn process_frame(&self, frame: &Frame) -> Option<Value> {
+    fn connection(&self) -> McpConnection {
+        McpConnection {
+            legacy_initialized: false,
+            permission_relay: self.permission_relay_enabled(),
+        }
+    }
+
+    fn process_frame(&self, frame: &Frame, connection: &mut McpConnection) -> Option<Value> {
         let Ok(request) = serde_json::from_slice::<Value>(&frame.body) else {
             return Some(McpJsonRpc::parse_error_response());
         };
         let method = request.get("method").and_then(|v| v.as_str());
-        if method == Some(Self::PERMISSION_REQUEST) && self.permission_relay_enabled() {
+        if method == Some(Self::PERMISSION_REQUEST)
+            && connection.legacy_initialized
+            && connection.permission_relay
+            && self.permission_relay_enabled()
+            && request["jsonrpc"] == "2.0"
+            && request.get("id").is_none()
+            && request["params"].is_object()
+        {
             let relay = crate::permission_relay::PermissionRelay::new(
                 crate::paths::VoxPaths::for_home(&self.home).permissions_directory,
             );
@@ -676,20 +974,23 @@ where
             }
             return None;
         }
-        let mut response =
-            McpJsonRpc::handle_typed(&request, |tool, args| self.call_tool(tool, args))?;
-        // 채널 능력은 사용자가 `--channels`로 이 서버를 고른 세션에서만 호스트가 쓴다.
-        if method == Some("initialize") && self.permission_relay_enabled() {
-            response["result"]["capabilities"]["experimental"] =
-                json!({"claude/channel": {}, "claude/channel/permission": {}});
+        let response = McpJsonRpc::handle_typed(
+            &request,
+            connection.permission_relay,
+            !connection.legacy_initialized,
+            |tool, args| self.call_tool(tool, args),
+        )?;
+        if method == Some("initialize") && response.get("result").is_some() {
+            connection.legacy_initialized = true;
         }
         Some(response)
     }
 
     pub fn run<R: std::io::Read, W: std::io::Write>(&self, input: R, mut output: W) {
         let mut reader = FrameReader::new(input);
+        let mut connection = self.connection();
         while let Some(frame) = reader.read_frame() {
-            if let Some(response) = self.process_frame(&frame) {
+            if let Some(response) = self.process_frame(&frame, &mut connection) {
                 write_frame(&mut output, &response, frame.format);
             }
         }
@@ -723,6 +1024,8 @@ where
         let active_format = Arc::new(Mutex::new(McpWireFormat::NewlineDelimited));
         let stop_flag = Arc::new(AtomicBool::new(false));
         let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let mut connection = self.connection();
+        let permission_relay = connection.permission_relay;
 
         let poll_home = self.home.clone();
         let poll_output = Arc::clone(&shared_output);
@@ -735,7 +1038,9 @@ where
             let relay = crate::permission_relay::PermissionRelay::new(paths.permissions_directory);
             let pid = std::process::id();
             while !poll_stop_flag.load(Ordering::Acquire) {
-                if crate::configuration::VoxConfiguration::load(&paths.config_url).permission_relay
+                if permission_relay
+                    && crate::configuration::VoxConfiguration::load(&paths.config_url)
+                        .permission_relay
                 {
                     for (request_id, behavior) in
                         relay.take_verdicts(pid, crate::session_state::now_seconds())
@@ -767,7 +1072,7 @@ where
         let mut reader = FrameReader::new(input);
         while let Some(frame) = reader.read_frame() {
             *active_format.lock().unwrap_or_else(|e| e.into_inner()) = frame.format;
-            if let Some(response) = self.process_frame(&frame) {
+            if let Some(response) = self.process_frame(&frame, &mut connection) {
                 let mut out = shared_output.lock().unwrap_or_else(|e| e.into_inner());
                 write_frame(&mut *out, &response, frame.format);
             }
@@ -787,6 +1092,188 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modern_discovery_and_version_errors_are_stateless() {
+        let handle = |method, version| {
+            McpJsonRpc::handle(
+                &json!({
+                    "jsonrpc": "2.0", "id": 1, "method": method,
+                    "params": {"_meta": {
+                        "io.modelcontextprotocol/protocolVersion": version,
+                        "io.modelcontextprotocol/clientCapabilities": {},
+                    }},
+                }),
+                |_, _| panic!("unexpected tool call"),
+            )
+            .unwrap()
+        };
+        let discover = handle("server/discover", "2026-07-28");
+        assert_eq!(discover["result"]["resultType"], "complete");
+        assert_eq!(discover["result"]["supportedVersions"][0], "2026-07-28");
+        assert_eq!(discover["result"]["ttlMs"], 0);
+        let tools = handle("tools/list", "2026-07-28");
+        assert_eq!(tools["result"]["cacheScope"], "private");
+        assert_eq!(tools["result"]["ttlMs"], 0);
+        assert_eq!(
+            handle("ping", "2026-07-28")["result"]["resultType"],
+            "complete"
+        );
+        assert_eq!(handle("tools/list", "2099-01-01")["error"]["code"], -32022);
+    }
+
+    #[test]
+    fn invalid_install_envelope_never_reaches_runner() {
+        for request in [
+            json!({"jsonrpc":"1.0", "id":1, "method":"tools/call", "params":{"name":"install"}}),
+            json!({"jsonrpc":"2.0", "id":null, "method":"tools/call", "params":{"name":"install"}}),
+            json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":{"name":"install", "arguments":[]}}),
+        ] {
+            let response = McpJsonRpc::handle(&request, |_, _| panic!("invalid install ran"));
+            assert!(response.unwrap().get("error").is_some());
+        }
+    }
+
+    #[test]
+    fn modern_requests_without_metadata_cannot_run_tools() {
+        let home = tempfile::tempdir().unwrap();
+        let server = McpServer::new(
+            home.path().into(),
+            RecordingSink(Default::default()),
+            NoopInstallRunner,
+        );
+        let input = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"speak","arguments":{"text":"ignored"}}}"#;
+        let mut out = Vec::new();
+        server.run(input.as_slice(), &mut out);
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out).unwrap()["error"]["code"],
+            -32602
+        );
+        assert!(server.sink.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn legacy_initialization_never_echoes_an_unsupported_version() {
+        let response = McpJsonRpc::handle(
+            &json!({
+                "jsonrpc":"2.0", "id":1, "method":"initialize",
+                "params":{"protocolVersion":"2099-01-01", "capabilities":{},
+                          "clientInfo":{"name":"test", "version":"1"}},
+            }),
+            |_, _| unreachable!(),
+        )
+        .unwrap();
+        assert_eq!(response["result"]["protocolVersion"], "2025-11-25");
+    }
+
+    #[test]
+    fn status_can_report_mute_without_calling_the_speech_sink() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = crate::VoxPaths::for_home(home.path());
+        std::fs::create_dir_all(paths.config_url.parent().unwrap()).unwrap();
+        std::fs::write(paths.config_url, r#"{"muted":true}"#).unwrap();
+        let server = McpServer::new(
+            home.path().into(),
+            RecordingSink(Default::default()),
+            NoopInstallRunner,
+        );
+        let frame = Frame { body: br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#.to_vec(), format: McpWireFormat::NewlineDelimited };
+        let response = server
+            .process_frame(&frame, &mut server.connection())
+            .unwrap();
+        assert_eq!(response["result"]["structuredContent"]["muted"], true);
+        assert_eq!(
+            response["result"]["structuredContent"]["socketReachable"],
+            false
+        );
+        assert_eq!(
+            response["result"]["structuredContent"]["nextStep"],
+            "vox ui"
+        );
+        assert!(server.sink.0.borrow().is_empty());
+    }
+
+    #[test]
+    fn only_a_daemon_queue_receipt_counts_as_a_spoken_briefing() {
+        struct ReplySink(DaemonReply);
+        impl crate::mcp_speak_tool::SpeechSink for ReplySink {
+            type Error = ();
+            fn submit(&self, _: crate::SpeechRequest) -> Result<DaemonReply, ()> {
+                Ok(self.0)
+            }
+        }
+        let home = tempfile::tempdir().unwrap();
+        let store = state_store(home.path());
+        let now = crate::session_state::now_seconds();
+        for (receipt, status, expected) in [
+            (DaemonReply::Received, "submitted", false),
+            (DaemonReply::QueueFull, "skipped", false),
+            (
+                DaemonReply::Suppressed(SpeechSuppression::CompanionDisabled),
+                "skipped",
+                false,
+            ),
+            (DaemonReply::Queued, "queued", true),
+        ] {
+            store
+                .update(now, |states| states.begin_turn("s", now))
+                .unwrap();
+            let server = McpServer::new(home.path().into(), ReplySink(receipt), NoopInstallRunner);
+            let result = server.call_tool(McpTool::Speak, &speak_args(Some("s"), "main"));
+            assert_eq!(
+                serde_json::from_str::<Value>(&result.message).unwrap()["status"],
+                status
+            );
+            assert_eq!(store.load().sessions["s"].spoken, expected);
+        }
+    }
+
+    #[test]
+    fn queue_receipt_does_not_mark_a_new_turn_in_the_same_second() {
+        struct NextTurnSink {
+            state: crate::SessionStateStore,
+            now: u64,
+        }
+        impl crate::SpeechSink for NextTurnSink {
+            type Error = ();
+            fn submit(&self, _: crate::SpeechRequest) -> Result<DaemonReply, ()> {
+                self.state
+                    .update(self.now, |states| states.begin_turn("s", self.now))
+                    .unwrap();
+                Ok(DaemonReply::Queued)
+            }
+        }
+        let home = tempfile::tempdir().unwrap();
+        let state = state_store(home.path());
+        let now = crate::session_state::now_seconds();
+        state
+            .update(now, |states| states.begin_turn("s", now))
+            .unwrap();
+        let server = McpServer::new(
+            home.path().into(),
+            NextTurnSink { state, now },
+            NoopInstallRunner,
+        );
+        assert!(
+            !server
+                .call_tool(McpTool::Speak, &speak_args(Some("s"), "main"))
+                .is_error
+        );
+        assert!(!server.sink.state.load().sessions["s"].spoken);
+    }
+
+    #[test]
+    fn install_returns_actions_only_for_explicit_hosts() {
+        let home = tempfile::tempdir().unwrap();
+        let server = McpServer::new(home.path().into(), NoopSink, NoopInstallRunner);
+        let no_target = server.call_tool(McpTool::Install, &serde_json::Map::new());
+        assert!(no_target.is_error);
+        let args = json!({"hosts": ["claude"]});
+        let result = server.call_tool(McpTool::Install, args.as_object().unwrap());
+        let reply: Value = serde_json::from_str(&result.message).unwrap();
+        assert_eq!(reply["hosts"], json!(["claude"]));
+        assert_eq!(reply["hostActions"], json!({"claude": "restart"}));
+    }
 
     #[test]
     fn initialize_returns_server_info() {
@@ -923,8 +1410,11 @@ mod tests {
     struct NoopSink;
     impl crate::mcp_speak_tool::SpeechSink for NoopSink {
         type Error = ();
-        fn submit(&self, _request: crate::speech_request::SpeechRequest) -> Result<(), ()> {
-            Ok(())
+        fn submit(
+            &self,
+            _request: crate::speech_request::SpeechRequest,
+        ) -> Result<DaemonReply, ()> {
+            Ok(DaemonReply::Queued)
         }
     }
 
@@ -1057,9 +1547,9 @@ mod tests {
     struct RecordingSink(std::cell::RefCell<Vec<crate::speech_request::SpeechRequest>>);
     impl crate::mcp_speak_tool::SpeechSink for RecordingSink {
         type Error = ();
-        fn submit(&self, request: crate::speech_request::SpeechRequest) -> Result<(), ()> {
+        fn submit(&self, request: crate::speech_request::SpeechRequest) -> Result<DaemonReply, ()> {
             self.0.borrow_mut().push(request);
-            Ok(())
+            Ok(DaemonReply::Queued)
         }
     }
 
@@ -1340,6 +1830,12 @@ mod tests {
         let frame = reader.read_frame().unwrap();
         assert_eq!(frame.format, McpWireFormat::ContentLength);
         assert_eq!(frame.body, body);
+
+        let mut mixed = b"invalid JSON\n".to_vec();
+        mixed.extend_from_slice(body);
+        let mut reader = FrameReader::new(mixed.as_slice());
+        assert_eq!(reader.read_frame().unwrap().body, b"invalid JSON");
+        assert_eq!(reader.read_frame().unwrap().body, body);
     }
 
     #[test]

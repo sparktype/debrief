@@ -15,7 +15,7 @@ Call MCP tool `install` on server `vox`:
 
 Arguments:
 
-- `hosts`: optional array — `"claude"`, `"codex"`, `"grok"` (omit = all)
+- `hosts`: required array of the hosts to repair — `"claude"`, `"codex"`, `"grok"`, `"gemini"`
 - `repair`: boolean, default **true**
 
 Examples:
@@ -23,7 +23,7 @@ Examples:
 - Claude only: `{ "hosts": ["claude"], "repair": true }`
 - Grok only: `{ "hosts": ["grok"], "repair": true }`
 
-Select the current host explicitly; omit `hosts` only when all hosts are intended.
+Use `status` to diagnose Vox. Select the hosts the user wants to repair and follow the returned `hostActions` and `nextStep`.
 
 Then refresh the host (Codex/Claude: restart; Grok: `/mcps`). In Codex, review vox in `/hooks` (App: Review hooks); never write trust hashes on the user's behalf.
 

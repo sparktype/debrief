@@ -141,7 +141,7 @@ impl EmbeddedTemplates {
 1. `search_tool` query: `vox install` (or `vox speak`)\n\
 2. `use_tool` tool_name: `vox__install` with:\n\n\
 ```json\n{{ \"hosts\": [\"grok\"], \"repair\": true }}\n```\n\n\
-- `hosts`: optional `codex` / `claude` / `grok` (omit = all)\n\
+- `hosts`: required array of the hosts to repair\n\
 - `repair`: default true\n\n\
 3. Run **`/mcps`** so Grok reloads tools.\n\n\
 ## Shell — first install or MCP timeout\n\n\
@@ -228,13 +228,13 @@ Call MCP tool `install` on server `vox`:\n\n\
 - Grok: `vox__install` (`search_tool` / `use_tool`)\n\
 - Codex: tool `install` on server `vox`\n\n\
 Arguments:\n\n\
-- `hosts`: optional array — `\"claude\"`, `\"codex\"`, `\"grok\"` (omit = all)\n\
+- `hosts`: required array of the hosts to repair — `\"claude\"`, `\"codex\"`, `\"grok\"`, `\"gemini\"`\n\
 - `repair`: boolean, default **true**\n\n\
 Examples:\n\
 - Codex only: `{{ \"hosts\": [\"codex\"], \"repair\": true }}`\n\
 - Claude only: `{{ \"hosts\": [\"claude\"], \"repair\": true }}`\n\
 - Grok only: `{{ \"hosts\": [\"grok\"], \"repair\": true }}`\n\n\
-Select the current host explicitly; omit `hosts` only when all hosts are intended.\n\n\
+Use `status` to diagnose Vox. Select the hosts the user wants to repair and follow the returned `hostActions` and `nextStep`.\n\n\
 Then refresh the host (Codex/Claude: restart; Grok: `/mcps`). In Codex, review vox in `/hooks` (App: Review hooks); never write trust hashes on the user's behalf.\n\n\
 ## Shell (first install or MCP timeout)\n\n\
 ```bash\nvox install --codex --repair\n# other hosts: --claude | --grok; omit flags only for all hosts\n```\n\n\

@@ -1,6 +1,7 @@
 // TTS 상주 프로세스 시작/중지 라이프사이클 (pid·소켓·데몬)
 use crate::audio_player::AudioPlaying;
 use crate::configuration::VoxConfiguration;
+use crate::daemon_control::{DaemonReply, Inbound};
 use crate::diagnostics::Diagnostics;
 use crate::paths::VoxPaths;
 use crate::speech_queue::SpeechQueue;
@@ -33,8 +34,14 @@ pub fn is_foreign_host_running(home: &Path, process_exists: &dyn Fn(i32) -> bool
 }
 
 impl SpeechRequestSource for UnixSocketServer {
-    fn accept(&self) -> Result<crate::daemon_control::Inbound, UnixSocketError> {
+    fn accept(&self) -> Result<Inbound, UnixSocketError> {
         UnixSocketServer::accept(self)
+    }
+    fn dispatch(
+        &self,
+        handler: &mut dyn FnMut(Inbound) -> DaemonReply,
+    ) -> Result<(), UnixSocketError> {
+        UnixSocketServer::dispatch(self, handler)
     }
     fn close(&self) {
         self.request_close();
@@ -169,8 +176,14 @@ impl<B: TtsBackend + 'static, A: AudioPlaying + 'static> ResidentService<B, A> {
 
         struct ServerSource(Arc<UnixSocketServer>);
         impl SpeechRequestSource for ServerSource {
-            fn accept(&self) -> Result<crate::daemon_control::Inbound, UnixSocketError> {
+            fn accept(&self) -> Result<Inbound, UnixSocketError> {
                 self.0.accept()
+            }
+            fn dispatch(
+                &self,
+                handler: &mut dyn FnMut(Inbound) -> DaemonReply,
+            ) -> Result<(), UnixSocketError> {
+                self.0.dispatch(handler)
             }
             fn close(&self) {
                 self.0.request_close();
@@ -499,6 +512,22 @@ mod tests {
             None,
             None,
         )
+    }
+
+    #[test]
+    fn resident_service_returns_detailed_socket_replies() {
+        use crate::mcp_speak_tool::SpeechSink;
+        use crate::unix_socket::UnixSocketClient;
+
+        let home = temporary_home();
+        let paths = VoxPaths::for_home(&home);
+        let service = service_with_home_provider(home.clone());
+        service.start().unwrap();
+        let reply = UnixSocketClient::new(paths.socket_url).replay("empty-session", 1);
+        service.stop(true);
+        std::fs::remove_dir_all(&home).ok();
+
+        assert_eq!(reply, Ok(DaemonReply::Replayed(0)));
     }
 
     #[test]

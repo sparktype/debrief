@@ -8,13 +8,15 @@ vox is a macOS 14+ Apple Silicon TTS service delivered as one Rust executable pl
 2. install the executable, LaunchAgent (`com.vox.tts`), host MCP registration, skills (`vox-install` / `vox-speak`), and lifecycle hooks;
 3. accept agent MCP tools:
    - **`speak`**: `text`; optional `phase` (`start`, `progress`, `resume`, default `final`), `voice` (Qwen3-TTS speakers `sohee`, `ryan`, `aiden`, `serena`, `vivian`, `eric`, `dylan`, `ono_anna`, `uncle_fu` or legacy aliases `F1`–`M5`; `companionVoice`/session voice on `companion`), `emotion` (10 values: `neutral`, `warm`, `focused`, `concerned`, `relieved`, `tired`, `excited`, `calm`, `urgent`, `curious`), `tone` (companion lane, up to 200 characters of natural-language delivery guidance), `speed` (default `0.93`, 0.7–2.0), `volume` (default `0.85`, 0.0–1.0), `priority`, `lane` (`companion`|`work`), `session`, `intent` (`decision`);
-   - **`install`**: optional `hosts`, optional `repair` (default `true`);
+   - **`install`**: explicit non-empty `hosts`, optional `repair` (default `true`);
+   - **`status`**: optional `session`, read-only diagnostics;
+   - **`replay`**: required `session` and optional `count` (1–10), scoped to played companion briefings;
 4. synthesize locally with `MlxBackend`, which drives the worker over one-line JSON on stdin/stdout (default model `mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit`, constant `MLX_MODEL_REPO`; one request per sentence, streamed 24 kHz chunks, `speed` passed to the model) and play audio (`cpal`). The Candle path (`QwenEngine`, `qwen_tts`, `candle-*`), WSOLA, and first-chunk splitting are removed;
 5. expose diagnostics through `vox status` and `vox doctor` (`last-error.json`, `latency.jsonl`).
 
 The coding agent owns summarization and selects spoken text and voice/emotion/tone/speed parameters.
 
-Claude and Codex use the same session state for hooks and MCP. Only a successful main `final` submission counts toward the Stop reminder. Earlier phases require an active turn, a session ID, main priority and no decision intent. Start and resume share one opening per turn. Progress has its own per-turn cooldown. Automatic PostCompact schedules a single resume instruction for the next UserPromptSubmit. In English bilingual mode send both lines in one `text` field, for example `"Tests passed.\n테스트가 통과했습니다."`.
+Claude and Codex use the same session state for hooks and MCP. A main `final` request counts toward the Stop reminder once the daemon confirms queue admission for the current turn. Earlier phases require an active turn, a session ID, main priority and no decision intent. Start and resume share one opening per turn. Progress has its own per-turn cooldown. Automatic PostCompact schedules a single resume instruction for the next UserPromptSubmit. In English bilingual mode send both lines in one `text` field, for example `"Tests passed.\n테스트가 통과했습니다."`.
 
 ## Source layout
 
@@ -141,10 +143,12 @@ Host tool display names:
 
 | Field | Constraints |
 | --- | --- |
-| hosts | optional array of `codex` / `claude` / `grok` / `gemini` (omit = default hosts) |
+| hosts | required non-empty array of `codex` / `claude` / `grok` / `gemini` |
 | repair | optional boolean (default `true`) |
 
 Uses the MCP process executable as the source binary for `RuntimeInstaller` (same path as CLI `vox install`). The model comes from `vox init`, not `install`.
+
+The stdio server supports MCP 2026-07-28 request metadata and legacy initialization. Claude's optional permission relay uses legacy initialization. CLI and hook callers use the one-byte socket acknowledgement. MCP speech requests ask for a queue receipt, and session replay uses a distinct socket command.
 
 ## Runtime lifecycle & disk layout
 

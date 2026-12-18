@@ -1,10 +1,11 @@
 // MCP speak 도구 인자 파싱·검증·UDS 제출
+use crate::daemon_control::DaemonReply;
 use crate::speech_emotion::{EmotionProsody, SpeechEmotion};
 use crate::speech_envelope::SpeechEnvelope;
 use crate::speech_lane::SpeechLane;
 use crate::speech_request::{SpeechPriority, SpeechRequest};
 use crate::voice_catalog::VoiceCatalog;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum CommandError {
@@ -62,9 +63,28 @@ pub struct McpToolCallResult {
     pub message: String,
 }
 
+impl McpToolCallResult {
+    pub(crate) fn success(payload: Value) -> Self {
+        Self {
+            is_error: false,
+            message: payload.to_string(),
+        }
+    }
+
+    pub(crate) fn error(message: impl Into<String>) -> Self {
+        Self {
+            is_error: true,
+            message: message.into(),
+        }
+    }
+}
+
 pub trait SpeechSink {
     type Error: std::fmt::Debug;
-    fn submit(&self, request: SpeechRequest) -> Result<(), Self::Error>;
+    fn submit(&self, request: SpeechRequest) -> Result<DaemonReply, Self::Error>;
+    fn replay(&self, _session: &str, _count: u8) -> Result<DaemonReply, Self::Error> {
+        Ok(DaemonReply::Received)
+    }
 }
 
 pub struct McpSpeakTool;
@@ -129,7 +149,10 @@ impl McpSpeakTool {
         diagnostics: &crate::diagnostics::Diagnostics,
         companion_voice: Option<&str>,
     ) -> McpToolCallResult {
-        Self::execute_if(arguments, sink, diagnostics, companion_voice, || true)
+        match Self::execute_if(arguments, sink, diagnostics, companion_voice, || true) {
+            Ok(reply) => McpToolCallResult::success(Self::receipt_fields(reply)),
+            Err(error) => error,
+        }
     }
 
     pub(crate) fn execute_if<S: SpeechSink>(
@@ -138,24 +161,18 @@ impl McpSpeakTool {
         diagnostics: &crate::diagnostics::Diagnostics,
         companion_voice: Option<&str>,
         admit: impl FnOnce() -> bool,
-    ) -> McpToolCallResult {
+    ) -> Result<Option<DaemonReply>, McpToolCallResult> {
         // EmotionProsody::apply가 값을 클램프하기 전에 원본 speed/volume 범위를 먼저 검증한다.
         if !arguments.speed.is_finite()
             || !(0.7..=2.0).contains(&arguments.speed)
             || !arguments.volume.is_finite()
             || !(0.0..=1.0).contains(&arguments.volume)
         {
-            return McpToolCallResult {
-                is_error: true,
-                message: "잘못된 speak 인자입니다.".to_string(),
-            };
+            return Err(McpToolCallResult::error("잘못된 speak 인자입니다."));
         }
         if let Some(tone) = arguments.tone.as_deref() {
             if crate::speech_envelope::validate_tone(tone).is_err() {
-                return McpToolCallResult {
-                    is_error: true,
-                    message: "잘못된 speak 인자입니다.".to_string(),
-                };
+                return Err(McpToolCallResult::error("잘못된 speak 인자입니다."));
             }
         }
         // work 레인은 음성 바이어스로 중립적인 어조를 선호한다 (설계 §8.3).
@@ -175,17 +192,11 @@ impl McpSpeakTool {
             volume,
         };
         if envelope.validate().is_err() {
-            return McpToolCallResult {
-                is_error: true,
-                message: "잘못된 speak 인자입니다.".to_string(),
-            };
+            return Err(McpToolCallResult::error("잘못된 speak 인자입니다."));
         }
         // 유효하지 않은 요청은 시작·진행 알림의 전송 기회를 소모하지 않는다.
         if !admit() {
-            return McpToolCallResult {
-                is_error: false,
-                message: r#"{"ok":true,"skipped":true}"#.into(),
-            };
+            return Ok(None);
         }
         let request = SpeechRequest {
             envelope,
@@ -202,12 +213,14 @@ impl McpSpeakTool {
             session: arguments.session.clone(),
         };
         match sink.submit(request) {
-            Ok(()) => {
-                let _ = diagnostics.clear_current_error();
-                McpToolCallResult {
-                    is_error: false,
-                    message: "{\"ok\":true}".to_string(),
+            Ok(DaemonReply::Replayed(_)) => Err(McpToolCallResult::error(
+                "데몬의 발화 응답 형식이 올바르지 않습니다.",
+            )),
+            Ok(reply) => {
+                if matches!(reply, DaemonReply::Queued | DaemonReply::Received) {
+                    let _ = diagnostics.clear_current_error_keeping_runtime_parking();
                 }
+                Ok(Some(reply))
             }
             Err(error) => {
                 let message = Self::short_error(&error);
@@ -216,12 +229,30 @@ impl McpSpeakTool {
                     "delivery_failed",
                     &format!("mcp speak: {message}"),
                 );
-                McpToolCallResult {
+                Err(McpToolCallResult {
                     is_error: true,
-                    message,
-                }
+                    message: json!({"ok": false, "status": "failed", "reasonCode": "delivery_failed", "message": message}).to_string(),
+                })
             }
         }
+    }
+
+    pub(crate) fn receipt_fields(reply: Option<DaemonReply>) -> Value {
+        let (status, reason) = match reply {
+            Some(DaemonReply::Queued) => ("queued", None),
+            Some(DaemonReply::Received) => ("submitted", None),
+            Some(DaemonReply::Suppressed(reason)) => ("skipped", Some(json!(reason))),
+            Some(DaemonReply::Duplicate) => ("skipped", Some(json!("duplicate"))),
+            Some(DaemonReply::QueueFull) => ("skipped", Some(json!("queue_full"))),
+            None => ("skipped", Some(json!("briefing_policy"))),
+            Some(DaemonReply::Replayed(_)) => unreachable!("speak rejects replay receipts"),
+        };
+        let mut fields = json!({"ok": true, "status": status});
+        if let Some(reason) = reason {
+            fields["skipped"] = json!(true);
+            fields["reasonCode"] = reason;
+        }
+        fields
     }
 
     /// 도우미 레인은 세션 로테이션을 재생한다. work 레인은 요청된 역할 보이스를 유지한다.
@@ -236,7 +267,7 @@ impl McpSpeakTool {
         arguments.voice.clone()
     }
 
-    fn optional_session(value: Option<&Value>) -> Result<Option<String>, CommandError> {
+    pub(crate) fn optional_session(value: Option<&Value>) -> Result<Option<String>, CommandError> {
         let Some(value) = value.filter(|v| !v.is_null()) else {
             return Ok(None);
         };
@@ -369,12 +400,12 @@ mod tests {
     }
     impl SpeechSink for RecordingSink {
         type Error = RecordingSinkError;
-        fn submit(&self, request: SpeechRequest) -> Result<(), Self::Error> {
+        fn submit(&self, request: SpeechRequest) -> Result<DaemonReply, Self::Error> {
             if self.should_fail {
                 return Err(RecordingSinkError::Rejected);
             }
             self.requests.lock().unwrap().push(request);
-            Ok(())
+            Ok(DaemonReply::Queued)
         }
     }
 

@@ -16,6 +16,8 @@ pub struct SessionEntry {
     #[serde(default)]
     pub turn_started: Option<u64>,
     #[serde(default)]
+    pub turn_generation: u64,
+    #[serde(default)]
     pub spoken: bool,
     #[serde(default)]
     pub resume_pending: bool,
@@ -47,6 +49,7 @@ impl SessionStates {
     pub fn begin_turn(&mut self, session_id: &str, now: u64) {
         let entry = self.sessions.entry(session_id.to_string()).or_default();
         entry.turn_started = Some(now);
+        entry.turn_generation = entry.turn_generation.wrapping_add(1);
         entry.spoken = false;
         entry.opening_sent = false;
         entry.notice_at.remove("BriefingProgress");
@@ -107,6 +110,11 @@ impl SessionStates {
         if let Some(entry) = self.sessions.get_mut(session_id) {
             entry.spoken = true;
         }
+    }
+
+    pub(crate) fn active_turn(&self, session_id: &str) -> Option<(u64, u64)> {
+        let entry = self.sessions.get(session_id)?;
+        Some((entry.turn_started?, entry.turn_generation))
     }
 
     /// 턴을 닫지 않고 (경과 초, 에이전트가 이미 말했는지)를 본다. 시작 기록이 없으면 `None`.

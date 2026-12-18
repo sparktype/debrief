@@ -762,7 +762,7 @@ impl<'a> Diagnostics<'a> {
     }
 
     /// 첫 번째로 일치하는 운영 문제가 복구 명령을 고른다.
-    fn operational_recovery(snapshot: &StatusSnapshot) -> String {
+    pub(crate) fn operational_recovery(snapshot: &StatusSnapshot) -> String {
         if !snapshot.launch_agent_installed {
             return "vox install --repair".to_string();
         }
@@ -1278,7 +1278,7 @@ mod tests {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let url = PathBuf::from(format!(
-            "/tmp/vox-{}-{}",
+            "/tmp/vox-diag-{}-{}",
             std::process::id(),
             COUNTER.fetch_add(1, Ordering::Relaxed)
         ));

@@ -5,20 +5,41 @@ use crate::speech_request::SpeechPriority;
 
 pub struct ModePolicy;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeechSuppression {
+    Muted,
+    SessionMuted,
+    CompanionDisabled,
+    Mode,
+    Invalid,
+    DaemonStopping,
+}
+
 impl ModePolicy {
     /// 요청 단위 판정. 세션별 음소거에 걸린 세션의 발화는 모든 레인·결정 대기까지 버린다.
     pub fn admit_request(
         request: &crate::speech_request::SpeechRequest,
         configuration: &VoxConfiguration,
     ) -> Option<f64> {
+        Self::admit_request_with_reason(request, configuration).ok()
+    }
+
+    pub fn admit_request_with_reason(
+        request: &crate::speech_request::SpeechRequest,
+        configuration: &VoxConfiguration,
+    ) -> Result<f64, SpeechSuppression> {
+        if configuration.muted {
+            return Err(SpeechSuppression::Muted);
+        }
         if request
             .session
             .as_ref()
             .is_some_and(|id| configuration.muted_sessions.contains(id))
         {
-            return None;
+            return Err(SpeechSuppression::SessionMuted);
         }
-        Self::admit(
+        Self::admit_with_reason(
             request.priority,
             request.lane,
             request.envelope.volume,
@@ -35,23 +56,38 @@ impl ModePolicy {
         configuration: &VoxConfiguration,
         decision: bool,
     ) -> Option<f64> {
-        if configuration.muted || !requested_volume.is_finite() {
-            return None;
+        Self::admit_with_reason(priority, lane, requested_volume, configuration, decision).ok()
+    }
+
+    fn admit_with_reason(
+        priority: SpeechPriority,
+        lane: SpeechLane,
+        requested_volume: f64,
+        configuration: &VoxConfiguration,
+        decision: bool,
+    ) -> Result<f64, SpeechSuppression> {
+        if configuration.muted {
+            return Err(SpeechSuppression::Muted);
+        }
+        if !requested_volume.is_finite() {
+            return Err(SpeechSuppression::Invalid);
         }
 
         // 결정 대기는 main에서만 인정한다 — 서브에이전트는 사용자에게 브리핑하지 않는다.
         if decision && matches!(priority, SpeechPriority::Main) {
-            return Some(requested_volume.clamp(0.0, 1.0));
+            return Ok(requested_volume.clamp(0.0, 1.0));
         }
 
         if matches!(lane, SpeechLane::Companion) && !configuration.companion_enabled {
-            return None;
+            return Err(SpeechSuppression::CompanionDisabled);
         }
 
         if matches!(priority, SpeechPriority::Subagent) {
             use crate::configuration::VoxMode;
             match configuration.mode {
-                VoxMode::Focus | VoxMode::Quiet | VoxMode::Night => return None,
+                VoxMode::Focus | VoxMode::Quiet | VoxMode::Night => {
+                    return Err(SpeechSuppression::Mode)
+                }
                 VoxMode::Normal | VoxMode::Verbose => {}
             }
         }
@@ -67,11 +103,9 @@ impl ModePolicy {
             })
             .unwrap_or(1.0);
 
-        Some(
-            requested_volume
-                .clamp(0.0, 1.0)
-                .min(ceiling.clamp(0.0, 1.0)),
-        )
+        Ok(requested_volume
+            .clamp(0.0, 1.0)
+            .min(ceiling.clamp(0.0, 1.0)))
     }
 }
 

@@ -102,8 +102,10 @@ cargo build --release
 호스트가 /opt/homebrew/bin/vox(소스 빌드는 ~/.local/bin/vox) 절대 경로로 spawn
   → vox mcp
       → tools/call speak { text, voice?, emotion?, tone?, speed?, volume?, priority?, lane?, session?, intent? }
-      → 검증 후 UDS enqueue (ModePolicy: mute / companionEnabled / subagent / ceiling)
-      → tools/call install { hosts?, repair? }  (복구·배선)
+      → 검증 후 UDS enqueue 및 대기열 결과 (ModePolicy: mute / companionEnabled / subagent / ceiling)
+      → tools/call status { session? }  (묵음·런타임·소켓 진단)
+      → tools/call replay { session, count? }  (같은 세션의 재생 기록)
+      → tools/call install { hosts, repair? }  (명시한 호스트 복구·배선)
   → vox daemon이 MlxBackend로 Python 워커(mlx-audio, Qwen3-TTS 1.7B CustomVoice)에 문장 단위 요청을 보내고 스트리밍 청크를 재생
 
 Claude / Codex start hooks

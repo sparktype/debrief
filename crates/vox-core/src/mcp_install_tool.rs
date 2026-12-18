@@ -186,11 +186,26 @@ impl McpInstallTool {
                 let _ = diagnostics.clear_current_error_keeping_runtime_parking();
                 let mut hosts: Vec<&str> = arguments.hosts.iter().map(|h| h.as_str()).collect();
                 hosts.sort();
+                let actions: serde_json::Map<String, Value> = arguments
+                    .hosts
+                    .iter()
+                    .map(|host| {
+                        let action = match host {
+                            HostSource::Codex if result.codex_review_required => {
+                                "review_hooks_and_restart"
+                            }
+                            HostSource::Grok => "refresh_mcps",
+                            _ => "restart",
+                        };
+                        (host.as_str().to_owned(), Value::from(action))
+                    })
+                    .collect();
                 let mut payload = serde_json::json!({
                     "ok": true,
                     "hosts": hosts,
                     "repair": arguments.repair,
                     "codexReviewRequired": result.codex_review_required,
+                    "hostActions": actions,
                 });
                 if !result.preserved_modified_files.is_empty() {
                     payload["preserved"] = serde_json::json!(result.preserved_modified_files);

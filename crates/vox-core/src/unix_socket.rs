@@ -1,4 +1,6 @@
 // Unix 도메인 소켓 서버/클라이언트 — SpeechRequest를 길이-프리픽스 프레임으로 전송한다
+use crate::daemon_control::{Control, DaemonReply, Inbound};
+use crate::mode_policy::SpeechSuppression;
 use crate::speech_request::SpeechRequest;
 use std::io;
 use std::os::unix::io::RawFd;
@@ -120,7 +122,14 @@ impl UnixSocketServer {
     }
 
     pub fn accept(&self) -> Result<crate::daemon_control::Inbound, UnixSocketError> {
-        self.accept_one()
+        self.accept_one(None)?.ok_or(UnixSocketError::InvalidFrame)
+    }
+
+    pub(crate) fn dispatch(
+        &self,
+        handler: &mut dyn FnMut(Inbound) -> DaemonReply,
+    ) -> Result<(), UnixSocketError> {
+        self.accept_one(Some(handler)).map(|_| ())
     }
 
     pub fn request_close(&self) {
@@ -130,7 +139,10 @@ impl UnixSocketServer {
         unsafe { libc::shutdown(self.file_descriptor, libc::SHUT_RDWR) };
     }
 
-    fn accept_one(&self) -> Result<crate::daemon_control::Inbound, UnixSocketError> {
+    fn accept_one(
+        &self,
+        handler: Option<&mut dyn FnMut(Inbound) -> DaemonReply>,
+    ) -> Result<Option<Inbound>, UnixSocketError> {
         let descriptor = loop {
             // SAFETY: `self.file_descriptor` is a valid, non-blocking listening socket.
             let descriptor = unsafe {
@@ -172,7 +184,7 @@ impl UnixSocketServer {
             return Err(UnixSocketError::SystemCall("accept".to_string(), errno));
         };
 
-        let outcome = Self::handle_accepted(descriptor);
+        let outcome = Self::handle_accepted(descriptor, handler);
         // SAFETY: `descriptor` came from the `accept` call above and is closed exactly once here.
         unsafe { libc::close(descriptor) };
         outcome
@@ -180,8 +192,9 @@ impl UnixSocketServer {
 
     fn handle_accepted(
         descriptor: RawFd,
-    ) -> Result<crate::daemon_control::Inbound, UnixSocketError> {
-        let result = (|| -> Result<crate::daemon_control::Inbound, UnixSocketError> {
+        handler: Option<&mut dyn FnMut(Inbound) -> DaemonReply>,
+    ) -> Result<Option<Inbound>, UnixSocketError> {
+        let result = (|| {
             // SAFETY: `descriptor` is the freshly accepted connection fd; F_GETFL/F_SETFL are
             // well-defined fcntl ops that only touch this fd's flags.
             let accepted_flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
@@ -209,8 +222,25 @@ impl UnixSocketServer {
             }
             let payload = Self::read_exactly(length, descriptor)?;
             let inbound = Self::decode_inbound(&payload).ok_or(UnixSocketError::InvalidFrame)?;
-            Self::write_all(&[0x06], descriptor)?;
-            Ok(inbound)
+            let detailed = matches!(
+                inbound,
+                Inbound::SpeechWithResult(_) | Inbound::Control(Control::ReplaySession { .. })
+            );
+            match handler {
+                Some(handle) if detailed => {
+                    Self::write_all(&[handle(inbound).to_byte()], descriptor)?;
+                    Ok(None)
+                }
+                Some(handle) => {
+                    Self::write_all(&[DaemonReply::Received.to_byte()], descriptor)?;
+                    handle(inbound);
+                    Ok(None)
+                }
+                None => {
+                    Self::write_all(&[DaemonReply::Received.to_byte()], descriptor)?;
+                    Ok(Some(inbound))
+                }
+            }
         })();
 
         match result {
@@ -226,29 +256,43 @@ impl UnixSocketServer {
 
     /// `control` 키가 있으면 제어 명령, 없으면 발화로 읽는다.
     fn decode_inbound(payload: &[u8]) -> Option<crate::daemon_control::Inbound> {
-        use crate::daemon_control::{Control, Inbound};
         let value: serde_json::Value = serde_json::from_slice(payload).ok()?;
         let Some(control) = value.get("control") else {
-            return Self::decode_speech_request(&value).map(Inbound::Speech);
+            let request = Self::decode_speech_request(&value)?;
+            return Some(if value["wantResult"] == true {
+                Inbound::SpeechWithResult(request)
+            } else {
+                Inbound::Speech(request)
+            });
         };
         let control = match control.as_str()? {
             "skip" => Control::Skip,
             "skipAll" => Control::SkipAll,
             "skipSession" => Control::SkipSession(value.get("session")?.as_str()?.to_string()),
-            "replay" => {
+            kind @ ("replay" | "replaySession") => {
                 let count = value.get("count")?.as_u64()?;
                 if !(1..=Control::MAXIMUM_REPLAY as u64).contains(&count) {
                     return None;
                 }
-                Control::Replay(count as u8)
+                if kind == "replaySession" {
+                    let session = value.get("session")?.as_str()?.trim();
+                    if session.is_empty() {
+                        return None;
+                    }
+                    Control::ReplaySession {
+                        session: session.to_string(),
+                        count: count as u8,
+                    }
+                } else {
+                    Control::Replay(count as u8)
+                }
             }
             _ => return None,
         };
         Some(Inbound::Control(control))
     }
 
-    fn encode_control(control: &crate::daemon_control::Control) -> Vec<u8> {
-        use crate::daemon_control::Control;
+    fn encode_control(control: &Control) -> Vec<u8> {
         let value = match control {
             Control::Skip => serde_json::json!({"control": "skip"}),
             Control::SkipAll => serde_json::json!({"control": "skipAll"}),
@@ -256,6 +300,9 @@ impl UnixSocketServer {
                 serde_json::json!({"control": "skipSession", "session": session})
             }
             Control::Replay(count) => serde_json::json!({"control": "replay", "count": count}),
+            Control::ReplaySession { session, count } => {
+                serde_json::json!({"control": "replaySession", "session": session, "count": count})
+            }
         };
         serde_json::to_vec(&value).expect("control always serializes")
     }
@@ -334,7 +381,12 @@ impl UnixSocketServer {
     }
 
     fn encode_speech_request(request: &SpeechRequest) -> Vec<u8> {
-        let value = serde_json::json!({
+        serde_json::to_vec(&Self::speech_request_value(request))
+            .expect("speech request always serializes")
+    }
+
+    fn speech_request_value(request: &SpeechRequest) -> serde_json::Value {
+        serde_json::json!({
             "envelope": {
                 "v": request.envelope.v,
                 "text": request.envelope.text,
@@ -353,8 +405,7 @@ impl UnixSocketServer {
             "decision": request.decision,
             "cue": request.cue.map(|cue| cue.as_str()),
             "session": request.session,
-        });
-        serde_json::to_vec(&value).expect("speech request always serializes")
+        })
     }
 
     fn remove_stale_socket_if_safe(url: &Path) -> Result<(), UnixSocketError> {
@@ -574,10 +625,62 @@ pub struct UnixSocketClient {
     socket_url: PathBuf,
 }
 
+impl DaemonReply {
+    // 0x06은 구버전 데몬의 접수 확인이며, 0x30..=0x3a는 다시 듣기 개수다.
+    fn to_byte(self) -> u8 {
+        use SpeechSuppression::*;
+        match self {
+            Self::Received => 0x06,
+            Self::Queued => 0x20,
+            Self::Suppressed(Muted) => 0x21,
+            Self::Suppressed(SessionMuted) => 0x22,
+            Self::Suppressed(CompanionDisabled) => 0x23,
+            Self::Suppressed(Mode) => 0x24,
+            Self::Suppressed(Invalid) => 0x25,
+            Self::Suppressed(DaemonStopping) => 0x26,
+            Self::Duplicate => 0x27,
+            Self::QueueFull => 0x28,
+            Self::Replayed(count) => 0x30 + count,
+        }
+    }
+
+    fn from_byte(byte: u8) -> Result<Self, UnixSocketError> {
+        use SpeechSuppression::*;
+        match byte {
+            0x06 => Ok(Self::Received),
+            0x20 => Ok(Self::Queued),
+            0x21 => Ok(Self::Suppressed(Muted)),
+            0x22 => Ok(Self::Suppressed(SessionMuted)),
+            0x23 => Ok(Self::Suppressed(CompanionDisabled)),
+            0x24 => Ok(Self::Suppressed(Mode)),
+            0x25 => Ok(Self::Suppressed(Invalid)),
+            0x26 => Ok(Self::Suppressed(DaemonStopping)),
+            0x27 => Ok(Self::Duplicate),
+            0x28 => Ok(Self::QueueFull),
+            0x30..=0x3a => Ok(Self::Replayed(byte - 0x30)),
+            _ => Err(UnixSocketError::Rejected),
+        }
+    }
+}
+
 impl crate::mcp_speak_tool::SpeechSink for UnixSocketClient {
     type Error = UnixSocketError;
-    fn submit(&self, request: SpeechRequest) -> Result<(), Self::Error> {
-        UnixSocketClient::submit(self, &request)
+    fn submit(&self, request: SpeechRequest) -> Result<DaemonReply, Self::Error> {
+        let mut payload = UnixSocketServer::speech_request_value(&request);
+        payload["wantResult"] = true.into();
+        let bytes = serde_json::to_vec(&payload).expect("speech request always serializes");
+        Self::submit_once(&bytes, &self.socket_url)
+    }
+
+    fn replay(&self, session: &str, count: u8) -> Result<DaemonReply, Self::Error> {
+        let control = Control::ReplaySession {
+            session: session.to_string(),
+            count,
+        };
+        Self::submit_once(
+            &UnixSocketServer::encode_control(&control),
+            &self.socket_url,
+        )
     }
 }
 
@@ -641,16 +744,15 @@ impl UnixSocketClient {
     }
 
     fn send_payload(&self, payload: &[u8]) -> Result<(), UnixSocketError> {
-        if payload.len() > UnixSocketServer::MAXIMUM_PAYLOAD_BYTES {
-            return Err(UnixSocketError::PayloadTooLarge);
-        }
         let mut last_error = UnixSocketError::Disconnected;
         for attempt in 0..2 {
             match Self::submit_once(payload, &self.socket_url) {
-                Ok(()) => return Ok(()),
-                Err(error @ (UnixSocketError::Rejected | UnixSocketError::PathTooLong)) => {
-                    return Err(error)
-                }
+                Ok(_) => return Ok(()),
+                Err(
+                    error @ (UnixSocketError::Rejected
+                    | UnixSocketError::PathTooLong
+                    | UnixSocketError::PayloadTooLarge),
+                ) => return Err(error),
                 Err(error) => {
                     last_error = error;
                     if attempt == 0 {
@@ -662,7 +764,10 @@ impl UnixSocketClient {
         Err(last_error)
     }
 
-    fn submit_once(payload: &[u8], url: &Path) -> Result<(), UnixSocketError> {
+    fn submit_once(payload: &[u8], url: &Path) -> Result<DaemonReply, UnixSocketError> {
+        if payload.len() > UnixSocketServer::MAXIMUM_PAYLOAD_BYTES {
+            return Err(UnixSocketError::PayloadTooLarge);
+        }
         // SAFETY: see UnixSocketServer::new — same well-defined libc socket() call.
         let descriptor = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
         if descriptor < 0 {
@@ -671,7 +776,7 @@ impl UnixSocketClient {
                 UnixSocketServer::errno(),
             ));
         }
-        let result = (|| -> Result<(), UnixSocketError> {
+        let result = (|| -> Result<DaemonReply, UnixSocketError> {
             UnixSocketServer::configure(descriptor)?;
             let address = UnixSocketServer::address_for(url)?;
             // SAFETY: `address` is a fully-initialized `sockaddr_un`; `descriptor` is the
@@ -697,10 +802,7 @@ impl UnixSocketClient {
             // 들어갈 수 있다 — 150ms의 쓰기 타임아웃보다 길게 수신만 다시 설정한다.
             UnixSocketServer::set_receive_timeout(descriptor, 2, 0)?;
             let acknowledgement = UnixSocketServer::read_exactly(1, descriptor)?;
-            if acknowledgement.first() != Some(&0x06) {
-                return Err(UnixSocketError::Rejected);
-            }
-            Ok(())
+            DaemonReply::from_byte(acknowledgement[0])
         })();
         // SAFETY: `descriptor` was opened in this function and not shared elsewhere.
         unsafe { libc::close(descriptor) };
@@ -1356,5 +1458,22 @@ mod tests {
 
         let non_string_tone = br#"{"envelope":{"v":1,"text":"hi","voice":"sohee","speed":1.0,"volume":0.5},"priority":"main","tone":42}"#;
         assert_eq!(UnixSocketServer::decode_inbound(non_string_tone), None);
+    }
+
+    #[test]
+    fn scoped_replay_is_distinct_from_global_replay_on_the_wire() {
+        assert_eq!(
+            UnixSocketServer::decode_inbound(br#"{"control":"replaySession","session":"s","count":2}"#),
+            Some(Inbound::Control(Control::ReplaySession {
+                session: "s".into(),
+                count: 2
+            })),
+        );
+        for invalid in [
+            br#"{"control":"replaySession","session":"","count":2}"#.as_slice(),
+            br#"{"control":"replaySession","session":"s","count":11}"#.as_slice(),
+        ] {
+            assert_eq!(UnixSocketServer::decode_inbound(invalid), None);
+        }
     }
 }

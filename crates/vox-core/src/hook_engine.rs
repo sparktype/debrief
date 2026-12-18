@@ -277,7 +277,8 @@ impl<'a> HookEngine<'a> {
     fn reminder_applies(&self, event: &HookEvent) -> bool {
         use crate::configuration::VoxMode;
         self.configuration.briefing_reminder
-            && !self.configuration.muted
+            && self.configuration.companion_enabled
+            && !self.is_muted(&event.session_id)
             && !event.stop_hook_active
             && matches!(
                 self.configuration.mode,
