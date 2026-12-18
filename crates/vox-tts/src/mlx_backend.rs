@@ -1,4 +1,4 @@
-// MLX 추론 워커(worker.py, 프로토콜 v1)를 자식 프로세스로 띄워 합성하는 TtsBackend
+// MLX 추론 워커(worker.py)를 자식 프로세스로 띄워 합성하는 TtsBackend
 use crate::text_prep::{clean_chunk, detect_language, resolve_speaker};
 use crate::text_splitter::TextSplitter;
 use serde_json::{json, Value};
@@ -9,11 +9,11 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use vox_core::runtime_init::WORKER_PROTOCOL;
 use vox_core::tts_engine::TtsEngine;
 use vox_core::{PcmBuffer, TtsBackend, TtsBackendError};
 
 const INTER_SENTENCE_SILENCE_SECONDS: f64 = 0.15;
-const PROTOCOL: u64 = 2;
 /// 연속 실패가 이만큼 쌓이면 백오프에 들어간다.
 const MAX_CONSECUTIVE_FAILURES: u32 = 2;
 const BACKOFF: Duration = Duration::from_secs(60);
@@ -158,7 +158,7 @@ impl Worker {
             let line = worker.lines.recv_timeout(left).ok()?;
             let value: Value = serde_json::from_str(&line).ok()?;
             if value["event"] == "ready" {
-                if value["protocol"].as_u64() != Some(PROTOCOL) {
+                if value["protocol"].as_u64() != Some(WORKER_PROTOCOL) {
                     return None;
                 }
                 worker.sample_rate = value["sample_rate"]

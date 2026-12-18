@@ -14,6 +14,7 @@ pub const PYTHON_VERSION: &str = "3.12";
 /// 내장 워커·잠금. `vox-tts/runtime`의 파일이 정본이다.
 pub const WORKER_SOURCE: &str = include_str!("../../vox-tts/runtime/worker.py");
 pub const LOCK_SOURCE: &str = include_str!("../../vox-tts/runtime/requirements.lock");
+pub const WORKER_PROTOCOL: u64 = 2;
 /// 단계별 필요 여유 공간.
 pub const VENV_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub const MODEL_BYTES: u64 = 3 * 1024 * 1024 * 1024;
@@ -22,7 +23,6 @@ pub const ALREADY_READY_MESSAGE: &str = "이미 준비되어 있습니다.";
 pub const NOT_INITIALIZED_MESSAGE: &str = "먼저 `vox init`을 실행해 주세요.";
 
 const MODEL_READY_MARKER: &str = ".vox-ready";
-const WORKER_PROTOCOL: u64 = 1;
 
 pub fn sha256_hex(text: &str) -> String {
     InstallerDigest::data(text.as_bytes())
@@ -1293,13 +1293,14 @@ mod tests {
     }
 
     #[test]
-    fn live_handshake_waits_for_ready_event() {
+    fn live_handshake_accepts_the_embedded_worker() {
         let dir = home();
-        live_handshake(
-            dir.path(),
-            "echo '{\"event\":\"ready\",\"protocol\":1}'\ncat >/dev/null\n",
-        )
-        .unwrap();
+        let worker = dir.path().join("worker.py");
+        fs::write(&worker, WORKER_SOURCE).unwrap();
+        let python = script(dir.path(), "VOX_WORKER_FAKE=1 exec python3 \"$@\"\n");
+        LiveRuntimeCommands
+            .handshake(&python, &worker, dir.path())
+            .unwrap();
     }
 
     #[test]
@@ -1320,7 +1321,7 @@ mod tests {
         let dir = home();
         live_handshake(
             dir.path(),
-            "head -c 400000 /dev/zero | tr '\\0' x >&2\necho '{\"event\":\"ready\",\"protocol\":1}'\ncat >/dev/null\n",
+            "head -c 400000 /dev/zero | tr '\\0' x >&2\necho '{\"event\":\"ready\",\"protocol\":2}'\ncat >/dev/null\n",
         )
         .unwrap();
     }
@@ -1330,7 +1331,7 @@ mod tests {
         let dir = home();
         let error = live_handshake(
             dir.path(),
-            "echo '{\"event\":\"ready\",\"protocol\":2}'\ncat >/dev/null\n",
+            "echo '{\"event\":\"ready\",\"protocol\":3}'\ncat >/dev/null\n",
         )
         .unwrap_err();
         assert!(error.contains("protocol"), "{error}");
